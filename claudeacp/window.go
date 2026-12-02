@@ -13,13 +13,26 @@ import (
 	"github.com/afrase/claude-acp-go/claudeagent"
 )
 
-// The context window's size, as claude-agent-acp finds it: a result's
-// modelUsage says it for sure, and is kept across the agent's sessions
-// by backend and model; until one has, a model whose names say 1m has a
-// million, and claude is asked (get_context_usage, "summary", which it
-// answers without an API call) without waiting, so a model whose names
-// don't say (Opus 5.5, Sonnet) isn't shown at 200k through its first
-// turn.
+// The context window's size is claude's auto-compact window: what
+// get_context_usage says (rawMaxTokens, else maxTokens), the window
+// claude's own /context divides by and compaction acts on. Claude Code
+// 2.1.334 made it smaller than the model's (400k of Opus 5.5's 1M, once
+// an experiment applies after the first model call), raises it for one
+// conversation (791.9k) and drops the raise at /compact; /autocompact,
+// autoCompactWindow and CLAUDE_CODE_AUTO_COMPACT_WINDOW set it, and with
+// auto-compact off it is the model's window. A result's modelUsage says
+// only the model's window: it counts only while claude has said nothing
+// (a claude without get_context_usage), and is kept across the agent's
+// sessions by backend and model as a first guess. claude is asked
+// ("summary", answered without an API call, before the turn's model
+// call) as a session starts (unless a result of the agent's said the
+// model's window: the next prompt corrects it), at each model change and
+// before each prompt's user message, without waiting, and its answer to
+// a client's ask (ContextUsageMethod) counts too; an answer that changes
+// the size is sent again with the last usage. So the size moves at a
+// turn's start, a model change or a client's ask, never back and forth
+// in a turn. 2.1.334 says its experiment's window only once a model call
+// has been made: a session's first turn runs at the model's.
 
 // window is a session's context window, as far as it is known. The
 // reader, a model change and claude's answer each set it.
@@ -28,7 +41,7 @@ type window struct {
 
 	mu       sync.Mutex
 	size     int        // 0 until known or guessed from the model's names
-	sure     bool       // from a result or the cache: claude's answer doesn't replace it
+	told     bool       // claude said it (get_context_usage): a result's doesn't replace it
 	gen      int        // one more at each model change, so an answer for the last model goes
 	from     string     // the model claude switched from: a result's counts for it aren't this model's
 	provider string     // the backend's key (providerKey), for the cache
@@ -121,33 +134,58 @@ func modelID(m *claudeagent.ModelInfo, value string) string {
 	return value
 }
 
-// seedWindow sets the window for the session's model as it starts or
-// changes (window.seed), and asks claude when it isn't sure.
+// seedWindow sets the window for the session's model as it starts
+// (window.seed), and asks claude unless the cache had it.
 func (s *session) seedWindow(ctx context.Context, fallback int) {
 	m, value := s.cfg.currentModel()
-	if gen, sure := s.win.seed(&s.a.windows, m, value, fallback); !sure {
+	if gen, cached := s.win.seed(&s.a.windows, m, value, fallback); !cached {
 		s.askWindow(ctx, gen)
 	}
 }
 
-// seed sets the window for the model m (nil when claude listed none),
-// the model option's value: the cache's, else a guess from the model's
-// names, else fallback. It returns the window's generation, and whether
-// the size is sure.
-func (w *window) seed(cache *windows, m *claudeagent.ModelInfo, value string, fallback int) (gen int, sure bool) {
+// switchWindow sets the window for the model the client changed to, and
+// asks claude: its window for a model needn't be the model's.
+func (s *session) switchWindow(ctx context.Context, fallback int) {
+	m, value := s.cfg.currentModel()
+	gen, _ := s.win.seed(&s.a.windows, m, value, fallback)
+	s.askWindow(ctx, gen)
+}
+
+// seed sets a first guess at the window for the model m (nil when claude
+// listed none), the model option's value: the model's window as the
+// cache has it, else a guess from the model's names, else fallback. It
+// returns the window's generation, for claude's answer, and whether the
+// cache had it.
+func (w *window) seed(cache *windows, m *claudeagent.ModelInfo, value string, fallback int) (gen int, cached bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.gen++
 	w.from = ""
-	size, sure := cache.find(w.provider, modelID(m, value))
-	if !sure {
+	size, ok := cache.find(w.provider, modelID(m, value))
+	if !ok {
 		size = guessWindow(m, value)
 		if size == 0 {
 			size = fallback
 		}
 	}
-	w.size, w.sure = size, sure
-	return w.gen, sure
+	w.size, w.told = size, false
+	return w.gen, ok
+}
+
+// generation is the window's, for an ask made now.
+func (w *window) generation() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.gen
+}
+
+// claudeWindow is the window an answer of get_context_usage says:
+// rawMaxTokens, which /context divides by, else maxTokens; 0 for none.
+func claudeWindow(u *claudeagent.ContextUsage) int {
+	if u.RawMaxTokens > 0 {
+		return u.RawMaxTokens
+	}
+	return u.MaxTokens
 }
 
 // left says the window, just seeded, follows a switch from model.
@@ -176,31 +214,33 @@ func (s *session) askWindow(ctx context.Context, gen int) {
 			s.log.Debug("reading the context window", "err", err)
 			return
 		}
-		s.win.answered(gen, u.RawMaxTokens)
+		s.win.answered(gen, claudeWindow(&u))
 	})
 }
 
-// answered is claude's answer, size, to the ask of generation gen. It
-// counts unless a result, or another model, came first. claude answers
-// beside its stream, so a usage_update may have gone out with the guess
-// meanwhile: it is sent again with the answer's size, so the meter
-// doesn't wait for the next one.
+// answered is claude's answer, size, to an ask of generation gen. It
+// counts unless another model came first. claude answers beside its
+// stream, so a usage_update may have gone out with the size before:
+// it is sent again with the answer's, so the meter doesn't wait for the
+// next one.
 func (w *window) answered(gen, size int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if size <= 0 || w.sure || w.gen != gen {
+	if size <= 0 || w.gen != gen {
 		return
 	}
-	w.size = size
+	w.size, w.told = size, true
 	if w.shown.ok && w.shown.size != w.size {
 		w.shown.size = w.size
 		w.sendLocked(w.shown, nil, nil)
 	}
 }
 
-// resultWindow takes the window a result says: its model's (model, the
-// last top-level message's), else the largest it names. It is sure, and
-// kept for the agent's next sessions on the same backend. A result with
+// resultWindow takes the model's window a result says: its model's
+// (model, the last top-level message's), else the largest it names. It
+// is kept for the agent's next sessions on the same backend, as their
+// first guess, and is the session's size only while claude hasn't said
+// its auto-compact window (window.measured). A result with
 // no message since a switch says nothing of the new model: its modelUsage
 // counts the whole session, and the last message is the old model's.
 func (s *session) resultWindow(r *claudeagent.Result, model string) {
@@ -234,12 +274,14 @@ func (w *window) isFrom(model string) bool {
 	return w.from != "" && w.from == model
 }
 
-// measured is the window's size as a result says it, for sure; it
-// returns the backend's key, for the cache.
+// measured is the model's window as a result says it: the size unless
+// claude has said its own. It returns the backend's key, for the cache.
 func (w *window) measured(size int) (provider string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.size, w.sure = size, true
+	if !w.told {
+		w.size = size
+	}
 	return w.provider
 }
 

@@ -17,8 +17,8 @@ const usageAnswer = `{"categories":[{"name":"Messages","tokens":5,"kind":"used"}
 	`"totalTokens":5,"maxTokens":1000,"rawMaxTokens":1000,"percentage":0.5,"model":"claude-x","laterField":[{"name":"x","tokens":1}]}`
 
 // usageAsks are the get_context_usage requests f answered but for the
-// session's own ask for its window (detail "summary", as it starts):
-// each request's fields but its subtype, as JSON.
+// session's own asks for its window (detail "summary", as it starts and
+// before each prompt): each request's fields but its subtype, as JSON.
 func usageAsks(t *testing.T, f *claudetest.Fake) []string {
 	t.Helper()
 	var out []string
@@ -62,7 +62,7 @@ func TestContextUsage(t *testing.T) {
 			t.Errorf("detail %q: %s", detail, got)
 		}
 	}
-	sameLines(t, usageAsks(t, f), []string{`{"detail":"summary"}`, `{"detail":"full"}`, `{}`})
+	sameLines(t, usageAsks(t, f), []string{`{"detail":"summary"}`, `{"detail":"summary"}`, `{"detail":"full"}`, `{}`})
 
 	close(release)
 	stopsWith(t, w, string(acp.StopReasonEndTurn))
@@ -88,5 +88,28 @@ func TestContextUsageNone(t *testing.T) {
 	}
 	if err := p.Call(t.Context(), ContextUsageMethod, ContextUsageRequest{SessionID: "nope"}, &got); err == nil {
 		t.Error("a session that isn't open answered")
+	}
+}
+
+// The window a client's ask is answered with is the session's too, so
+// the client's breakdown and its meter divide by the same size.
+func TestContextUsageWindow(t *testing.T) {
+	sizeIs := func(size string) claudetest.Step {
+		return claudetest.Send(`{"type":"control_response","response":{"subtype":"success","request_id":"$req","response":{"maxTokens":` +
+			size + `,"rawMaxTokens":` + size + `}}}`)
+	}
+	initOK := `{"type":"control_response","response":{"subtype":"success","request_id":"$req","response":` + windowInit + `}}`
+	f := withTitle(claudetest.New(claudetest.Expect(initRequest), claudetest.Send(initOK),
+		claudetest.Expect(`{"type":"control_request","request":{"subtype":"get_context_usage","detail":"summary"}}`), sizeIs("1000000"),
+		claudetest.Expect(`{"type":"control_request","request":{"subtype":"get_context_usage","detail":"full"}}`), sizeIs("400000")), `null`)
+	windowScripted.Store(f, true)
+	p, sid := startOpen(t, nil, f)
+	eventually(t, "the window as the session started", func() bool { n, told := sessionWindow(p, sid); return n == 1_000_000 && told })
+	var got json.RawMessage
+	if err := p.Call(t.Context(), ContextUsageMethod, ContextUsageRequest{SessionID: string(sid), Detail: "full"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if n, told := sessionWindow(p, sid); n != 400_000 || !told {
+		t.Errorf("the window after the client's ask: %d %v", n, told)
 	}
 }

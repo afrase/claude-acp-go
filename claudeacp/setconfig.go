@@ -44,7 +44,7 @@ func (a *agent) SetSessionConfigOption(ctx context.Context, req *acp.SetSessionC
 	case optModel:
 		// The window is the new model's: asked for last, as
 		// claude-agent-acp asks, so the change's own requests come first.
-		err = s.cfg.setModel(ctx, value, func() { s.seedWindow(ctx, 200_000) })
+		err = s.cfg.setModel(ctx, value, func() { s.switchWindow(ctx, 200_000) })
 	case optEffort, optFast, optAgent:
 		err = s.cfg.setFlag(ctx, id, value)
 	default:

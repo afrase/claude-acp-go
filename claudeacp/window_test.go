@@ -35,20 +35,21 @@ func windowAsks(f *claudetest.Fake) int {
 	return n
 }
 
-// sessionWindow is s's window as known, and whether a result said it.
+// sessionWindow is s's window as known, and whether claude said it.
 func sessionWindow(p *peer, sid acp.SessionID) (int, bool) {
 	p.agent.mu.Lock()
 	s := p.agent.sessions[string(sid)]
 	p.agent.mu.Unlock()
 	s.win.mu.Lock()
 	defer s.win.mu.Unlock()
-	return s.win.size, s.win.sure
+	return s.win.size, s.win.told
 }
 
-// A session asks claude for its window as it starts, and its usage says
-// the answer before the first result does; the result's window then
-// counts, for the agent's next session too, which asks nothing. A model
-// change asks again, unless a result has said that model's window.
+// A session asks claude for its window as it starts, and before each
+// prompt; its usage says claude's answer, which a result's modelUsage
+// (the model's window) doesn't replace. The result's window is the
+// agent's next session's first guess, which asks nothing as it starts.
+// Each model change asks again.
 func TestWindow(t *testing.T) {
 	f1 := windowAnswer(started(windowInit, `null`, user("id2"), echo("id2"),
 		event(`{"type":"message_start","message":{"id":"msg_1","model":"claude-x","usage":{"input_tokens":10}}}`),
@@ -63,13 +64,16 @@ func TestWindow(t *testing.T) {
 	for _, u := range p.of("usage_update") {
 		sizes = append(sizes, u.UsageUpdate.Size)
 	}
-	if !slices.Equal(sizes, []uint64{1_000_000, 950_000}) {
+	if !slices.Equal(sizes, []uint64{1_000_000, 1_000_000}) {
 		t.Errorf("sizes %v", sizes)
+	}
+	if windowAsks(f1) != 2 { // as it started, and the prompt's
+		t.Errorf("asked %d times", windowAsks(f1))
 	}
 
 	sid2 := p.open(t)
-	if n, sure := sessionWindow(p, sid2); n != 950_000 || !sure || windowAsks(f2) != 0 {
-		t.Errorf("the next session's window %d %v, asked %d times", n, sure, windowAsks(f2))
+	if n, told := sessionWindow(p, sid2); n != 950_000 || told || windowAsks(f2) != 0 {
+		t.Errorf("the next session's window %d %v, asked %d times", n, told, windowAsks(f2))
 	}
 
 	set := func(v string) {
@@ -80,14 +84,11 @@ func TestWindow(t *testing.T) {
 		}
 	}
 	set("big")
-	eventually(t, "the second ask", func() bool { return windowAsks(f1) == 2 })
-	if n, sure := sessionWindow(p, sid); n != 1_000_000 || sure {
-		t.Errorf("after a change to a 1M model: %d %v, asked %d times", n, sure, windowAsks(f1))
-	}
+	eventually(t, "the ask at the change", func() bool { return windowAsks(f1) == 3 })
+	eventually(t, "claude's window", func() bool { n, told := sessionWindow(p, sid); return n == 1_000_000 && told })
 	set("default")
-	if n, sure := sessionWindow(p, sid); n != 950_000 || !sure || windowAsks(f1) != 2 {
-		t.Errorf("after a change back: %d %v, asked %d times", n, sure, windowAsks(f1))
-	}
+	eventually(t, "the ask at the change back", func() bool { return windowAsks(f1) == 4 })
+	eventually(t, "claude's window", func() bool { n, told := sessionWindow(p, sid); return n == 1_000_000 && told })
 }
 
 // windowScripted are the fakes whose scripts answer the ask for the
@@ -95,7 +96,8 @@ func TestWindow(t *testing.T) {
 var windowScripted sync.Map
 
 // An answer that comes after a usage_update went with the guess sends
-// it again with the answer's size.
+// it again with the answer's size. The result's modelUsage counts for
+// nothing once claude has said its window.
 func TestWindowLateAnswer(t *testing.T) {
 	var p *peer
 	updates := func(n int) claudetest.Step {
@@ -104,6 +106,7 @@ func TestWindowLateAnswer(t *testing.T) {
 	initOK := `{"type":"control_response","response":{"subtype":"success","request_id":"$req","response":` + windowInit + `}}`
 	f := withTitle(claudetest.New(claudetest.Expect(initRequest), claudetest.Send(initOK),
 		claudetest.Expect(`{"type":"control_request","request":{"subtype":"get_context_usage","detail":"summary"}}`),
+		claudetest.Expect(`{"type":"control_request","request":{"subtype":"get_context_usage","detail":"summary"}}`), // the prompt's
 		user("id2"), echo("id2"),
 		event(`{"type":"message_start","message":{"id":"msg_1","model":"claude-x","usage":{"input_tokens":10}}}`),
 		updates(1),
@@ -119,7 +122,7 @@ func TestWindowLateAnswer(t *testing.T) {
 	for _, u := range p.of("usage_update") {
 		got = append(got, fmt.Sprintf("%d/%d", u.UsageUpdate.Used, u.UsageUpdate.Size))
 	}
-	if want := []string{"10/200000", "10/1000000", "10/950000"}; !slices.Equal(got, want) {
+	if want := []string{"10/200000", "10/1000000", "10/1000000"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
 }

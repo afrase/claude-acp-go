@@ -97,7 +97,7 @@ func TestContextUsageRecorded(t *testing.T) {
 	if len(recorded) != 6 || recorded[0].detail != "summary" {
 		t.Fatalf("the cassette's asks: %+v", recorded)
 	}
-	fk := withTitle(claudetest.Replay(c), `null`)
+	fk := withTitle(claudetest.Replay(claudetest.WithWindowAsks(c)), `null`)
 	windowScripted.Store(fk, true) // its first ask is the session's own, as it starts
 	p, sid := startOpen(t, nil, fk)
 	p.permit = pick(optAllowOnce)
@@ -139,8 +139,8 @@ func TestContextUsageRecorded(t *testing.T) {
 	}
 	prompt := func(text string) func() {
 		t.Helper()
-		select {
-		case <-fk.Awaiting(`{"type":"user"}`):
+		select { // the window's ask comes first (window.go)
+		case <-fk.Awaiting(`{"type":"control_request","request":{"subtype":"get_context_usage","detail":"summary"}}`):
 		case <-time.After(guard):
 			t.Fatalf("%q: claude's replay never wanted it: %v", text, fk.Err())
 		}

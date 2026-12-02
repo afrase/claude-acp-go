@@ -226,6 +226,10 @@ func (s *session) send(ctx context.Context, content []claudeagent.Block) (*turn,
 	s.mu.Unlock()
 	<-prev
 	s.a.paused("write")
+	// claude's window may have changed since the last turn (a model call,
+	// /compact, /autocompact): asked first, so the turn's usage says the
+	// window it runs in (window.go).
+	s.askWindow(ctx, s.win.generation())
 	_, err := s.cs.Send(ctx, claudeagent.UserInput{Content: content, UUID: t.id})
 	close(mine)
 	if err != nil {

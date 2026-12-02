@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 
 	acp "github.com/afrase/acp-go/unstable"
+
+	"github.com/afrase/claude-acp-go/claudeagent"
 )
 
 // ContextUsageMethod is an extension of this agent's: how an open
@@ -41,7 +43,9 @@ type ContextUsageRequest struct {
 
 // contextUsage answers ContextUsageMethod with claude's answer, passed
 // through: nothing of it is retyped, so a field claude adds reaches the
-// client and one it changes can't fail the call.
+// client and one it changes can't fail the call. The window it says is
+// the session's too (window.answered), so the client's breakdown and its
+// meter divide by the same size.
 func (a *agent) contextUsage(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
 	var req ContextUsageRequest
 	if err := json.Unmarshal(params, &req); err != nil {
@@ -54,9 +58,14 @@ func (a *agent) contextUsage(ctx context.Context, params json.RawMessage) (json.
 	ask := struct {
 		Detail string `json:"detail,omitempty"`
 	}{req.Detail}
+	gen := s.win.generation()
 	var out json.RawMessage
 	if err := s.cs.Request(ctx, "get_context_usage", ask, &out); err != nil {
 		return nil, err
+	}
+	var u claudeagent.ContextUsage
+	if json.Unmarshal(out, &u) == nil {
+		s.win.answered(gen, claudeWindow(&u))
 	}
 	if t := bytes.TrimSpace(out); len(t) == 0 || bytes.Equal(t, []byte("null")) {
 		return json.RawMessage(`{}`), nil

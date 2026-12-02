@@ -334,18 +334,16 @@ var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/\[\]-]{0,199}$`)
 // client's option and the window follow, the turn not waiting for its
 // next system/init or result. A switch the client asked for (sdk) is
 // known already, and one a resume restores says nothing new. The window
-// is asked for once claude has the hook's answer, as claude-agent-acp
-// asks, so the answer is the new model's.
+// is asked for once claude has the hook's answer, so the answer is the
+// new model's.
 func (s *session) postModelSwitch(ctx context.Context, in claudeagent.HookInput) (claudeagent.HookOutput, error) {
 	s.caughtUp(ctx)
 	if sw, ok := readSwitch(in.Raw); ok && s.cfg.modelSwitched(sw.To) {
 		s.cfg.sendOptions()
 		m, value := s.cfg.currentModel()
-		gen, sure := s.win.seed(&s.a.windows, m, value, 200_000)
+		gen, _ := s.win.seed(&s.a.windows, m, value, 200_000) // asked anyway: claude's window isn't the model's
 		s.win.left(sw.From)
-		if !sure {
-			context.AfterFunc(ctx, func() { s.askWindow(ctx, gen) })
-		}
+		context.AfterFunc(ctx, func() { s.askWindow(ctx, gen) })
 	}
 	return claudeagent.HookOutput{}, nil
 }

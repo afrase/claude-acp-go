@@ -30,6 +30,7 @@ func TestModelSwitchFollowed(t *testing.T) {
 	}
 	initOK := `{"type":"control_response","response":{"subtype":"success","request_id":"$req","response":` + windowInit + `}}`
 	steps := []claudetest.Step{claudetest.Expect(initRequest), claudetest.Send(initOK), claudetest.Expect(ask), sizeIs("1000000"),
+		claudetest.Expect(ask), sizeIs("1000000"), // the prompt's
 		user("id2"), echo("id2"), event(`{"type":"message_start","message":{"id":"msg_1","model":"claude-x","usage":{"input_tokens":10}}}`)}
 	steps = append(steps, modelSwitch("h1", "sdk", `"claude-y"`)...)
 	steps = append(steps, modelSwitch("h2", "resume", `"claude-y"`)...)
@@ -54,10 +55,11 @@ func TestModelSwitchFollowed(t *testing.T) {
 	for _, u := range p.of("usage_update") {
 		sizes = append(sizes, u.UsageUpdate.Size)
 	}
-	// The script's Expect shows the window was asked for. Its answer may
-	// come after the result, which a guess doesn't replace.
-	if len(sizes) == 0 || sizes[len(sizes)-1] != 400_000 {
-		t.Errorf("sizes %v: want the result's window last", sizes)
+	// The script's Expect shows the window was asked for. claude's
+	// answer, the window it compacts in, stands: the result's modelUsage
+	// says the model's, which doesn't replace it.
+	if len(sizes) == 0 || sizes[len(sizes)-1] != 500_000 {
+		t.Errorf("sizes %v: want claude's window last", sizes)
 	}
 }
 
@@ -75,7 +77,7 @@ func TestModelSwitchResultOfOldModel(t *testing.T) {
 	for _, prompt := range []string{"hi", "/model big"} {
 		stopsWith(t, p.prompt(t, sid, prompt), "end_turn")
 	}
-	eventually(t, "the new model's window", func() bool { n, sure := sessionWindow(p, sid); return n == 600_000 && !sure })
+	eventually(t, "the new model's window", func() bool { n, told := sessionWindow(p, sid); return n == 600_000 && told })
 	var opts []string
 	for _, u := range p.of("config_option_update") {
 		opts = append(opts, summary(u.ConfigOptionUpdate.ConfigOptions))
