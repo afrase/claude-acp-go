@@ -142,7 +142,7 @@ func TestChain(t *testing.T) {
 			rec("user", "odd-result", "odd", "message", record{"content": []any{record{"type": "tool_result", "tool_use_id": 3}}}),
 		}), "prompt call-0 call-1 result-0 result-1 no-message odd odd-result"},
 	} {
-		if got := uuids(chain(parseEntries(jsonl(t, c.records...)))); got != c.want {
+		if got := uuids(chain(parseTranscript(jsonl(t, c.records...)))); got != c.want {
 			t.Errorf("%s: chain = %s\nwant %s", c.name, got, c.want)
 		}
 	}
@@ -157,7 +157,7 @@ func TestSequentialCallsUnchanged(t *testing.T) {
 	}
 	records := []record{rec("user", "prompt", ""), call("call-0", "prompt", "toolu_0"), result("result-0", "call-0", "toolu_0"),
 		call("call-1", "result-0", "toolu_1"), result("result-1", "call-1", "toolu_1")}
-	if got := uuids(chain(parseEntries(jsonl(t, records...)))); got != "prompt call-0 result-0 call-1 result-1" {
+	if got := uuids(chain(parseTranscript(jsonl(t, records...)))); got != "prompt call-0 result-0 call-1 result-1" {
 		t.Errorf("chain = %s", got)
 	}
 }
@@ -175,5 +175,40 @@ func TestParseEntriesIsLenient(t *testing.T) {
 	}
 	if b := got[1]; b.parent != "" || b.msgID != "" {
 		t.Errorf("b = %+v", b)
+	}
+}
+
+// rewound is the record claude's rewind_conversation appends (Claude Code
+// 2.1.339): the conversation goes on from leaf; cut is the message taken
+// back. A last-prompt record without rewound is claude's usual one.
+func rewound(leaf any, cut string) record {
+	return record{"type": "last-prompt", "lastPrompt": "Do this", "leafUuid": leaf, "explicit": true, "rewound": true, "cutUuid": cut, "sessionId": "s"}
+}
+
+// A rewind cuts the conversation in place: the cut messages stay in the
+// file as a branch nothing follows, and the chain starts at the record the
+// rewind kept until something is written after it, which then chains from
+// that record.
+func TestChainAfterARewind(t *testing.T) {
+	before := []record{rec("user", "u1", ""), rec("assistant", "a1", "u1")}
+	cut := []record{rec("user", "u2", "a1"), rec("user", "stopped", "u2"), rec("assistant", "partial", "stopped")}
+	for _, c := range []struct {
+		name    string
+		records []record
+		want    string
+	}{
+		{"cut, nothing after", cat(before, cut, []record{rewound("a1", "u2")}), "u1 a1"},
+		{"a message after", cat(before, cut, []record{rewound("a1", "u2"), rec("user", "u3", "a1"), rec("assistant", "a3", "u3")}), "u1 a1 u3 a3"},
+		{"a report after", cat(before, cut, []record{rewound("a1", "u2"), rec("user", "report", "a1", "origin", record{"kind": "task-notification"})}), "u1 a1 report"},
+		{"a usual last-prompt", cat(before, cut, []record{{"type": "last-prompt", "lastPrompt": "Do this", "leafUuid": "a1", "sessionId": "s"}}), "u1 a1 u2 stopped partial"},
+		{"rewound again after more", cat(before, cut, []record{rewound("a1", "u2"), rec("user", "u3", "a1"), rec("assistant", "a3", "u3"),
+			rec("user", "u4", "a3"), rewound("a3", "u4")}), "u1 a1 u3 a3"},
+		{"before the first message", cat([]record{rec("user", "u1", "")}, []record{rewound(nil, "u1")}), ""},
+		{"a leaf the file lacks", cat(before, cut, []record{rewound("elsewhere", "u2")}), "u1 a1 u2 stopped partial"},
+		{"an older rewind", cat(before, []record{rec("user", "u2", "a1"), rewound("a1", "u2"), rec("user", "u3", "a1"), rec("assistant", "a3", "u3")}), "u1 a1 u3 a3"},
+	} {
+		if got := uuids(chain(parseTranscript(jsonl(t, c.records...)))); got != c.want {
+			t.Errorf("%s: chain = %s\nwant %s", c.name, got, c.want)
+		}
 	}
 }

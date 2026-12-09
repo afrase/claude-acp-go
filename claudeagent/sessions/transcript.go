@@ -38,13 +38,35 @@ var chainTypes = map[string]bool{"user": true, "assistant": true, "progress": tr
 // parseEntries reads a transcript's records of chainTypes that have a
 // uuid, skipping lines that aren't JSON objects.
 func parseEntries(data []byte) []*entry {
+	entries, _ := parseTranscript(data)
+	return entries
+}
+
+// rewind is claude's latest rewind of the conversation in a transcript
+// (rewind_conversation's): a "last-prompt" record with rewound set. claude
+// doesn't rewrite the transcript: what was cut stays, as a branch nothing
+// follows, and the conversation goes on from leaf, the last record kept
+// ("" when nothing was). at is how many chain records came before it.
+type rewind struct {
+	ok   bool
+	leaf string
+	at   int
+}
+
+// parseTranscript reads a transcript's records as parseEntries does, and
+// its latest rewind.
+func parseTranscript(data []byte) ([]*entry, rewind) {
 	var out []*entry
+	var rw rewind
 	for line := range bytes.SplitSeq(data, []byte("\n")) {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue
 		}
 		r, ok := decodeRecord(line)
+		if ok && r.Type == "last-prompt" && bool(r.Rewound) {
+			rw = rewind{ok: true, leaf: r.LeafUUID.val, at: len(out)}
+		}
 		if !ok || !r.inChain() {
 			continue
 		}
@@ -59,7 +81,7 @@ func parseEntries(data []byte) []*entry {
 		e.readMessage()
 		out = append(out, e)
 	}
-	return out
+	return out, rw
 }
 
 // readMessage reads the message's id and its tool calls and results.
@@ -90,8 +112,11 @@ func (e *entry) readMessage() {
 // the main conversation back to the first by parentUuid, oldest first, with
 // the tool calls and results of parallel calls that the walk misses put
 // back. logicalParentUuid (a compaction's link to what it replaced) isn't
-// followed: the compaction's summary stands for what came before.
-func chain(entries []*entry) []*entry {
+// followed: the compaction's summary stands for what came before. When
+// claude rewound the conversation (rw) after its latest message, the walk
+// starts where the rewind left it; once a message follows the rewind, it
+// is on the kept branch and the latest anyway.
+func chain(entries []*entry, rw rewind) []*entry {
 	l := linksOf(entries)
 	index, parents := map[string]int{}, map[string]bool{}
 	for i, e := range entries {
@@ -128,6 +153,14 @@ func chain(entries []*entry) []*entry {
 	for _, e := range leaves[1:] {
 		if index[e.uuid] > index[leaf.uuid] {
 			leaf = e
+		}
+	}
+	if rw.ok && index[leaf.uuid] < rw.at {
+		switch kept := l.byUUID[rw.leaf]; {
+		case rw.leaf == "": // cut back to before the first message
+			return nil
+		case kept != nil: // else a record this file doesn't have: the walk goes as before
+			leaf = kept
 		}
 	}
 	return l.walkBack(leaf)

@@ -94,6 +94,10 @@ type recordFields struct {
 	// Replacements are a content-replacement record's tool results that
 	// the CLI stored apart.
 	Replacements json.RawMessage `json:"replacements"`
+	// Rewound and LeafUUID are a last-prompt record's when it marks a
+	// rewind of the conversation: where it goes on from.
+	Rewound  flag   `json:"rewound"`
+	LeafUUID optStr `json:"leafUuid"`
 }
 
 // decodeRecord reads a line of a transcript; false when it isn't a JSON

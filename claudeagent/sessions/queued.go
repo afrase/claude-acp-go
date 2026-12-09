@@ -54,7 +54,7 @@ func (t *Transcript) QueuedPrompts() ([]Queued, error) {
 	if err != nil {
 		return nil, err
 	}
-	main := slices.DeleteFunc(chain(parseEntries(data)), func(e *entry) bool { return e.sidechain || e.team })
+	main := slices.DeleteFunc(chain(parseTranscript(data)), func(e *entry) bool { return e.sidechain || e.team })
 	out, last := queuedOn(main)
 	for _, p := range stillQueued(data) {
 		out = append(out, Queued{Prompt: p, After: last, Pending: true})

@@ -62,7 +62,7 @@ func (t *Transcript) Messages() ([]Message, error) {
 		return nil, err
 	}
 	var out []Message
-	for _, e := range chain(parseEntries(data)) {
+	for _, e := range chain(parseTranscript(data)) {
 		if (e.typ == "user" || e.typ == "assistant") && !e.meta && !e.sidechain && !e.team {
 			out = append(out, e.toMessage())
 		}
