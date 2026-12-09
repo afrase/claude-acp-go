@@ -252,12 +252,26 @@ func TestTakeBackKept(t *testing.T) {
 			after: steps(interrupted("id2"), rewindAsked,
 				claudeSays(`{"rewound":false,"prefillText":null,"precedingAssistantUuid":null,"error":"turn running","reason":"turn_running"}`)),
 			want: TakeBackResponse{Outcome: Kept, Reason: "refused", Detail: "turn_running"}},
+		{name: "refused with no reason", init: canRewind, before: running, stop: true,
+			after: steps(interrupted("id2"), rewindAsked, claudeSays(`{"rewound":false}`)),
+			want:  TakeBackResponse{Outcome: Kept, Reason: "refused"}},
+		// Answers of no shape claude was seen to give: whether it cut can't
+		// be told, and the client is told so, apart from a refusal.
 		{name: "another message rewound", init: canRewind, before: running, stop: true,
 			after: steps(interrupted("id2"), rewindAsked, claudeSays(`{"rewound":true,"targetMessageUuid":"other"}`)),
-			want:  TakeBackResponse{Outcome: Kept, Reason: "refused"}},
+			want:  TakeBackResponse{Outcome: Kept, Reason: "unknownReply", Detail: "keys rewound,targetMessageUuid"}},
 		{name: "an answer with no rewound", init: canRewind, before: running, stop: true,
 			after: steps(interrupted("id2"), rewindAsked, claudeSays(`{}`)),
-			want:  TakeBackResponse{Outcome: Kept, Reason: "refused"}},
+			want:  TakeBackResponse{Outcome: Kept, Reason: "unknownReply", Detail: "no keys"}},
+		{name: "an answer in another shape", init: canRewind, before: running, stop: true,
+			after: steps(interrupted("id2"), rewindAsked, claudeSays(`{"cut":true,"removed":["id2"],"prefill":"go on"}`)),
+			want:  TakeBackResponse{Outcome: Kept, Reason: "unknownReply", Detail: "keys cut,prefill,removed"}},
+		{name: "rewound not a flag", init: canRewind, before: running, stop: true,
+			after: steps(interrupted("id2"), rewindAsked, claudeSays(`{"rewound":"yes","targetMessageUuid":"id2"}`)),
+			want:  TakeBackResponse{Outcome: Kept, Reason: "unknownReply", Detail: "keys rewound,targetMessageUuid"}},
+		{name: "an answer not an object", init: canRewind, before: running, stop: true,
+			after: steps(interrupted("id2"), rewindAsked, claudeSays(`true`)),
+			want:  TakeBackResponse{Outcome: Kept, Reason: "unknownReply", Detail: "not an object"}},
 		{name: "an older claude", init: `{}`, before: running, stop: true, after: interrupted("id2"),
 			want: TakeBackResponse{Outcome: Kept, Reason: "unsupported"}},
 		{name: "a claude without the request", init: canRewind, before: running, stop: true,
@@ -467,4 +481,23 @@ func TestTakeBackNeverSent(t *testing.T) {
 			p.closed(t, sid, f) // nor did it get the second prompt
 		})
 	}
+}
+
+// A rewind claude answers with no prefillText still gives the prompt's
+// text back: the agent's own copy of what it sent.
+func TestTakeBackWithNoPrefill(t *testing.T) {
+	stopped := make(chan struct{})
+	f := rewinding(canRewind, steps(user("id2"), claudetest.Send(running), echo("id2"), signal(stopped), interrupted("id2"),
+		claudetest.Expect(`{"type":"control_request","request":{"subtype":"rewind_conversation","target_message_uuid":"id2"}}`),
+		claudeSays(`{"rewound":true,"targetMessageUuid":"id2"}`))...)
+	p, sid := startOpen(t, nil, f)
+	w := p.prompt(t, sid, "go on")
+	wait(t, stopped, "the turn under way")
+	eventually(t, "the turn running", func() bool { _, a := p.queue(t, sid); return a == "id2" })
+	p.cancelNow(t, sid)
+	stopsWith(t, w, "cancelled")
+	if got := p.takeBack(t, sid); got != (TakeBackResponse{Outcome: TakenBack, Text: "go on"}) {
+		t.Errorf("%+v", got)
+	}
+	p.closed(t, sid, f)
 }

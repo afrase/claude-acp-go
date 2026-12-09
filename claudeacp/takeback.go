@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -61,7 +62,11 @@ type TakeBackRequest struct {
 //     after it, or is queued;
 //   - "unsupported": this claude can't rewind its conversation;
 //   - "refused": claude didn't rewind; Detail says what claude said
-//     ("turn_running", "target_not_found"…).
+//     ("turn_running", "target_not_found"…);
+//   - "unknownReply": claude answered the rewind in a shape this agent
+//     doesn't know, so whether it cut the conversation can't be told;
+//     Detail names the answer's keys, for a log. A newer claude may
+//     answer so: the prompt may be gone though the answer is Kept.
 type TakeBackResponse struct {
 	Outcome string `json:"outcome"`
 	Text    string `json:"text,omitempty"`
@@ -258,21 +263,55 @@ func (s *session) takeBack(ctx context.Context) *TakeBackResponse {
 		TargetMessageUUID string `json:"target_message_uuid"`
 	}{p.id})
 	close(mine)
-	var r claudeagent.ConversationRewind
+	var raw json.RawMessage
 	if err == nil {
-		err = c.Wait(&r)
+		err = c.Wait(&raw)
 	}
 	if ce, ok := errors.AsType[*claudeagent.ControlError](err); ok &&
 		(ce.Code == "unsupported_request" || strings.HasPrefix(ce.Message, "Unsupported control request")) {
 		return kept("unsupported", ce.Message)
 	}
-	switch {
-	case err != nil:
+	if err != nil {
 		s.log.Info("taking back a prompt", "err", err)
 		return kept("refused", err.Error())
-	case !r.Rewound || r.TargetMessageUUID != p.id:
+	}
+	r, shape := rewindOf(raw, p.id)
+	switch {
+	case shape != "":
+		s.log.Warn("claude answered a rewind in a shape this agent doesn't know", "shape", shape)
+		return kept("unknownReply", shape)
+	case !r.Rewound:
 		return kept("refused", r.Reason)
 	}
 	s.log.Info("took back a prompt", "removed", len(r.RemovedUserMessageUUIDs))
-	return &TakeBackResponse{Outcome: TakenBack, Text: r.PrefillText}
+	text := r.PrefillText
+	if text == "" {
+		text = p.text
+	}
+	return &TakeBackResponse{Outcome: TakenBack, Text: text}
+}
+
+// rewindOf reads claude's answer to a rewind of the user message id, in
+// one of the two shapes Claude Code 2.1.339 gives: "rewound" true with
+// "targetMessageUuid" id, the conversation cut back to just before it, or
+// "rewound" false, nothing cut. Any other answer says nothing sure of
+// the conversation, cut or not: shape then names its keys, sorted, for a
+// log (never their values, which hold the user's words).
+func rewindOf(raw json.RawMessage, id string) (r claudeagent.ConversationRewind, shape string) {
+	var fields map[string]json.RawMessage
+	var flag struct {
+		Rewound *bool `json:"rewound"`
+	}
+	switch {
+	case json.Unmarshal(raw, &fields) != nil || fields == nil:
+		return r, "not an object"
+	case json.Unmarshal(raw, &flag) != nil || json.Unmarshal(raw, &r) != nil || flag.Rewound == nil ||
+		r.Rewound && r.TargetMessageUUID != id:
+		keys := slices.Sorted(maps.Keys(fields))
+		if len(keys) == 0 {
+			return r, "no keys"
+		}
+		return r, "keys " + strings.Join(keys, ",")
+	}
+	return r, ""
 }

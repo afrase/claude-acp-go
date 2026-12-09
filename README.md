@@ -245,8 +245,10 @@ the prompt in it, so the agent asks claude once and never retries.
 `kept` is no error, only that the prompt is still in the conversation:
 `reason` is `noPrompt`, `notStopped`, `steered`, `asked` (asked before),
 `noEnd` (claude didn't end the stopped turn), `laterWork` (claude, or
-the client, did more since), `unsupported` or `refused` (`detail` has
-claude's reason, such as `turn_running`). A prompt claude dropped before
+the client, did more since), `unsupported`, `refused` (`detail` has
+claude's reason, such as `turn_running`) or `unknownReply` (claude
+answered the rewind in a shape the agent doesn't know, so whether it cut
+can't be told; `detail` names the answer's keys, for a log). A prompt claude dropped before
 it reached the conversation, or never got (a cancel came before it was
 written), is `takenBack` with no rewind. The request
 isn't in claude's published protocol: it was seen on Claude Code
