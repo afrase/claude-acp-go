@@ -23,7 +23,8 @@ import (
 // stopped turn did goes with the prompt (its text, tool calls and
 // results), but not what its commands changed on disk. A prompt claude
 // dropped before it reached the conversation (a stop before claude
-// echoed it) needs no rewind.
+// echoed it), or never got (a cancel that came before the agent wrote
+// it), needs no rewind: it is taken back as it is.
 //
 // It works only between the stopped turn's end and the next thing claude
 // does: claude refuses a rewind while a turn runs, and a turn it ran
@@ -86,6 +87,7 @@ type sent struct {
 	stopped bool          // a cancel stopped its turn
 	steered bool          // a steer joined its turn
 	echoed  bool          // claude took it into the conversation
+	unsent  bool          // a cancel came before it was written: claude never had it
 	ended   chan struct{} // closed once claude is done with it: its turn's result, or a drop
 	isOver  bool          // ended is closed
 	later   bool          // claude did more after that end
@@ -100,6 +102,15 @@ func newSent(id string, content []claudeagent.Block) *sent {
 		}
 	}
 	return &sent{id: id, text: strings.Join(words, "\n"), ended: make(chan struct{})}
+}
+
+// unsentLocked notes a prompt a cancel overtook before it was written to
+// claude, so claude never had it: the last prompt, stopped and over.
+func (s *session) unsentLocked(id string, content []claudeagent.Block) {
+	p := newSent(id, content)
+	p.stopped, p.unsent = true, true
+	p.overLocked()
+	s.sentLocked(p)
 }
 
 // overLocked notes that claude is done with the prompt.
@@ -206,6 +217,10 @@ func (s *session) takeBack(ctx context.Context) *TakeBackResponse {
 		why = "notStopped"
 	case p.steered:
 		why = "steered"
+	case p.unsent: // claude never had it: nothing to cut, and nothing before it is
+		p.asked = true
+		s.mu.Unlock()
+		return &TakeBackResponse{Outcome: TakenBack, Text: p.text}
 	}
 	if why != "" {
 		s.mu.Unlock()

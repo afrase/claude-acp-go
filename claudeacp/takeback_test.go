@@ -2,7 +2,9 @@ package claudeacp
 
 import (
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -395,4 +397,74 @@ func TestTakeBackOvertakenByAPrompt(t *testing.T) {
 	}
 	<-f.Played()
 	p.closed(t, sid, f) // no rewind written
+}
+
+// A prompt a cancel overtook before the agent wrote it to claude is
+// answered cancelled, and claude never has it: it is taken back with no
+// rewind, whether the prompt before it had ended or was stopped by the
+// same cancel; that one stays in the conversation, never rewound in its
+// place.
+func TestTakeBackNeverSent(t *testing.T) {
+	interrupt := claudetest.Expect(`{"type":"control_request","request":{"subtype":"interrupt"}}`)
+	for _, tc := range []struct {
+		name          string
+		before, after []claudetest.Step // claude's, for the first prompt, before the cancel and after it
+		first         string            // the first prompt's stop reason
+	}{
+		{"after an answered prompt",
+			steps(user("id2"), echo("id2"), result(names("id2")), claudetest.Send(idle)),
+			steps(interrupt, claudeSays(`{"still_queued":[]}`)), "end_turn"},
+		{"beside a prompt the same cancel stopped",
+			steps(user("id2"), claudetest.Send(running), echo("id2")),
+			interrupted("id2"), "cancelled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at := make(chan struct{})
+			f := rewinding(canRewind, steps(tc.before, signal(at), tc.after)...)
+			// Asked to rewind the first prompt, claude would.
+			f.Respond(`{"type":"control_request","request":{"subtype":"rewind_conversation"}}`,
+				`{"type":"control_response","response":{"subtype":"success","request_id":"$req","response":{"rewound":true,"targetMessageUuid":"id2","prefillText":"go on"}}}`)
+			p, sid := startOpen(t, nil, f)
+			registering, release := make(chan struct{}), make(chan struct{})
+			var n atomic.Int32
+			p.agent.pause = func(at string) {
+				if at == "register" && n.Add(1) == 2 {
+					close(registering)
+					<-release
+				}
+			}
+			w := p.prompt(t, sid, "go on")
+			wait(t, at, "the first prompt under way")
+			if tc.first == "end_turn" {
+				stopsWith(t, w, "end_turn")
+			} else {
+				eventually(t, "the turn running", func() bool { _, a := p.queue(t, sid); return a == "id2" })
+			}
+			w2 := p.prompt(t, sid, "and this")
+			wait(t, registering, "the second prompt setting up")
+			p.cancelNow(t, sid)
+			s, _ := p.agent.session(sid)
+			eventually(t, "the cancel taken", func() bool {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return s.cancelSeq > 0
+			})
+			close(release)
+			stopsWith(t, w2, "cancelled")
+			if tc.first == "cancelled" {
+				stopsWith(t, w, "cancelled")
+			}
+			<-f.Played()
+			if got := p.takeBack(t, sid); got != (TakeBackResponse{Outcome: TakenBack, Text: "and this"}) {
+				t.Errorf("%+v", got)
+			}
+			if got := p.takeBack(t, sid); got != (TakeBackResponse{Outcome: Kept, Reason: "asked"}) {
+				t.Errorf("again: %+v", got)
+			}
+			if r := responded(f); slices.ContainsFunc(r, func(l string) bool { return strings.Contains(l, "rewind_conversation") }) {
+				t.Errorf("claude was asked to rewind: %q", r)
+			}
+			p.closed(t, sid, f) // nor did it get the second prompt
+		})
+	}
 }

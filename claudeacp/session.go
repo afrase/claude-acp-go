@@ -219,6 +219,7 @@ func (s *session) send(ctx context.Context, content []claudeagent.Block) (*turn,
 	t := newTurn(s.a.newID())
 	if s.cancelledBeforeLocked(ctx) {
 		s.settleLocked(t, cancelled(t))
+		s.unsentLocked(t.id, content)
 		s.mu.Unlock()
 		return t, nil
 	}

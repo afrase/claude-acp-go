@@ -247,7 +247,8 @@ the prompt in it, so the agent asks claude once and never retries.
 `noEnd` (claude didn't end the stopped turn), `laterWork` (claude, or
 the client, did more since), `unsupported` or `refused` (`detail` has
 claude's reason, such as `turn_running`). A prompt claude dropped before
-it reached the conversation is `takenBack` with no rewind. The request
+it reached the conversation, or never got (a cancel came before it was
+written), is `takenBack` with no rewind. The request
 isn't in claude's published protocol: it was seen on Claude Code
 2.1.339 and is asked only of a claude whose answer to `initialize`
 names `rewind_replaces_restart_v1`. The transcript keeps what was cut
