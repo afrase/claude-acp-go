@@ -180,6 +180,7 @@ be called while a turn runs, and none starts one.
 | `_session/generateTitle` | `sessionId`, `text` | `{"title": …}`: a short title for any text, made by claude's fast model. The session's own title is left as it was. |
 | `_session/contextUsage` | `sessionId`, `detail` | How the context window is spent: claude's `get_context_usage` answer, whole. |
 | `_session/stopTask` | `sessionId`, `taskId` | `{}`, once claude has taken the stop of the background task `taskId`. |
+| `_session/takeBack` | `sessionId` | `{"outcome":"takenBack","text":…}` once the last prompt, stopped by a cancel, is out of claude's conversation; else `{"outcome":"kept","reason":…}`. |
 
 `_session/contextUsage`'s `detail` is claude's own: `"summary"`,
 `"full"`, or absent for claude's default, which answers as `"full"` does.
@@ -230,6 +231,29 @@ after, before `session/close` answers. claude answers a stop of a
 task already ended, or of an id it never had, with success too, so `{}`
 says claude took the request, not that the task ran. An error claude
 gives is the call's error, in claude's words.
+
+`_session/takeBack` takes back the last prompt after `session/cancel`
+stopped its turn: claude's `rewind_conversation` control request cuts
+the conversation back to just before it, in the same session and
+process, so the model never sees it again, and background subagents,
+commands and workflows go on; their reports land on the conversation as
+cut. What the stopped turn did goes with it (text, tool calls and
+results), but not what its commands changed on disk. Ask it right after
+the prompt's `cancelled` answer: claude refuses a rewind while a turn
+runs, and a turn it ran after the stop (a report that was waiting) has
+the prompt in it, so the agent asks claude once and never retries.
+`kept` is no error, only that the prompt is still in the conversation:
+`reason` is `noPrompt`, `notStopped`, `steered`, `asked` (asked before),
+`noEnd` (claude didn't end the stopped turn), `laterWork` (claude, or
+the client, did more since), `unsupported` or `refused` (`detail` has
+claude's reason, such as `turn_running`). A prompt claude dropped before
+it reached the conversation is `takenBack` with no rewind. The request
+isn't in claude's published protocol: it was seen on Claude Code
+2.1.339 and is asked only of a claude whose answer to `initialize`
+names `rewind_replaces_restart_v1`. The transcript keeps what was cut
+as a branch nothing follows, after a `last-prompt` record with
+`rewound`; `session/load` and `claudeagent/sessions` follow that record,
+as claude's own `--resume` does.
 
 ### Background commands
 

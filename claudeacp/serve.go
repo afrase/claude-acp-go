@@ -310,6 +310,8 @@ func (a *agent) ExtMethod(ctx context.Context, method string, params json.RawMes
 		return a.contextUsage(ctx, params)
 	case StopTaskMethod:
 		return a.stopTask(ctx, params)
+	case TakeBackMethod:
+		return a.takeBack(ctx, params)
 	}
 	return a.UnimplementedAgent.ExtMethod(ctx, method, params)
 }

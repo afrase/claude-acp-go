@@ -43,6 +43,7 @@ type session struct {
 
 	mu       sync.Mutex
 	turns    []*turn           // unsettled prompts, in the order written
+	last     *sent             // the last prompt written: what a take-back needs of it
 	active   *turn             // the one claude runs, from its echo; nil between turns
 	dropTop  bool              // after a cancel, until a turn starts: the stopped work's top-level text goes
 	owedIdle int               // idles still to come after results that ended a turn
@@ -222,6 +223,7 @@ func (s *session) send(ctx context.Context, content []claudeagent.Block) (*turn,
 		return t, nil
 	}
 	s.turns = append(s.turns, t)
+	s.last = newSent(t.id, content)
 	prev, mine := s.nextWriteLocked()
 	s.mu.Unlock()
 	<-prev

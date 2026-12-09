@@ -68,6 +68,7 @@ func (s *session) handle(m claudeagent.Message) {
 		case m.Status == "requesting": // new work: what stopped can't ask the API again
 			s.mu.Lock()
 			s.dropTop = false
+			s.workSeenLocked()
 			s.mu.Unlock()
 		case m.Status == "compacting":
 			s.tools.compacting(m.UUID)

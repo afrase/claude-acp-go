@@ -55,6 +55,7 @@ func (s *session) withdrawTurn(t *turn) {
 func (s *session) stopLocked(ts []*turn, interrupt bool) {
 	var drop []string
 	for _, t := range ts {
+		s.stoppedLocked(t)
 		switch {
 		case !t.active:
 			// Its steers wait in claude's queue with it.
@@ -95,6 +96,7 @@ func (s *session) stopLocked(ts []*turn, interrupt bool) {
 func (s *session) writeStop(prev <-chan struct{}, mine chan struct{}, drop []string, interrupt bool) {
 	<-prev
 	var calls []*claudeagent.Call
+	var ids []string
 	for _, id := range drop {
 		// Begun, not CancelAsyncMessage: each is written before the
 		// next and the interrupt, with no wait for its answer.
@@ -105,7 +107,7 @@ func (s *session) writeStop(prev <-chan struct{}, mine chan struct{}, drop []str
 			s.log.Info("dropping a queued prompt", "err", err)
 			continue
 		}
-		calls = append(calls, c)
+		calls, ids = append(calls, c), append(ids, id)
 	}
 	var stop *claudeagent.Call
 	if interrupt {
@@ -115,10 +117,14 @@ func (s *session) writeStop(prev <-chan struct{}, mine chan struct{}, drop []str
 		}
 	}
 	close(mine)
-	for _, c := range calls {
-		if err := c.Wait(nil); err != nil {
+	for i, c := range calls {
+		var r struct {
+			Cancelled bool `json:"cancelled"`
+		}
+		if err := c.Wait(&r); err != nil {
 			s.log.Info("dropping a queued prompt", "err", err)
 		}
+		s.dropped(ids[i], r.Cancelled)
 	}
 	if stop == nil {
 		return
@@ -211,6 +217,9 @@ func (s *session) inject(ctx context.Context, content []claudeagent.Block) (bool
 	}
 	id := s.a.newID()
 	t.ids[id], t.steers[id] = true, true
+	if s.last != nil && s.last.id == t.id {
+		s.last.steered = true
+	}
 	priority := claudeagent.PriorityNow
 	if len(s.open) > 0 {
 		priority = claudeagent.PriorityLater

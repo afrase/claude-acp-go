@@ -111,6 +111,7 @@ func (s *session) activateLocked(t *turn) {
 func (s *session) echo(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.echoedLocked(id)
 	if t := s.ownerLocked(id); t != nil && !t.active {
 		s.activateLocked(t)
 	}
@@ -181,7 +182,13 @@ func (s *session) resultLocked(r *claudeagent.Result, end ending) {
 	ids := resultIDs(r)
 	named, orphan := s.namedLocked(ids)
 	t := s.targetLocked(named, orphan)
-	if !s.userLaneLocked(r) || t == nil {
+	user := s.userLaneLocked(r)
+	if user {
+		s.resultSeenLocked(ids, t)
+	} else {
+		s.resultSeenLocked(ids, nil)
+	}
+	if !user || t == nil {
 		s.owedIdle++
 		return
 	}
@@ -225,6 +232,7 @@ func (s *session) stateLocked(state string) {
 	switch state {
 	case "running":
 		s.owedIdle = 0
+		s.workSeenLocked()
 	case "idle":
 		if s.owedIdle > 0 {
 			s.owedIdle--
