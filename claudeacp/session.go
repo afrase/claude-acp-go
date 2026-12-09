@@ -223,7 +223,7 @@ func (s *session) send(ctx context.Context, content []claudeagent.Block) (*turn,
 		return t, nil
 	}
 	s.turns = append(s.turns, t)
-	s.last = newSent(t.id, content)
+	s.sentLocked(newSent(t.id, content))
 	prev, mine := s.nextWriteLocked()
 	s.mu.Unlock()
 	<-prev

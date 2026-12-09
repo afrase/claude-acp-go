@@ -2,7 +2,9 @@ package claudeacp
 
 import (
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/afrase/acp-go/steering"
 	acp "github.com/afrase/acp-go/unstable"
@@ -89,6 +91,36 @@ func (p *peer) takeBack(t *testing.T, sid acp.SessionID) TakeBackResponse {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// askTakeBack asks the agent to take back the last prompt of sid, and
+// returns at once: the answer comes on the channel.
+func (p *peer) askTakeBack(t *testing.T, sid acp.SessionID) <-chan TakeBackResponse {
+	t.Helper()
+	ch := make(chan TakeBackResponse, 1)
+	go func() {
+		var r TakeBackResponse
+		if err := p.Call(t.Context(), TakeBackMethod, TakeBackRequest{SessionID: string(sid)}, &r); err != nil {
+			r.Outcome = "error: " + err.Error()
+		}
+		ch <- r
+	}()
+	return ch
+}
+
+// takeBackAnswer waits for a take-back's answer, for guard at most;
+// then the backstop's time is up, and the answer comes, too late.
+func (p *peer) takeBackAnswer(t *testing.T, ch <-chan TakeBackResponse) TakeBackResponse {
+	t.Helper()
+	select {
+	case r := <-ch:
+		return r
+	case <-time.After(guard):
+		p.clock.fire(t, backstop)
+		r := <-ch
+		t.Errorf("answered only at the backstop: %+v", r)
+		return r
+	}
 }
 
 // cancelNow sends session/cancel for sid.
@@ -315,4 +347,52 @@ func TestTakeBackLeavesBackgroundWork(t *testing.T) {
 	eventually(t, "the report", func() bool { return slices.Contains(p.texts(), "text:msg_R:Helper reported.") })
 	<-f.Played()
 	p.closed(t, sid, f)
+}
+
+// A take-back that waits for the stopped turn's end ends at once when
+// another prompt comes first: session/prompt answered cancelled before
+// claude's result, so the client may send again while claude still ends
+// the stopped turn. The stopped prompt stays in the conversation (kept,
+// laterWork), claude isn't asked to rewind, and the next prompt is
+// untouched: it ends at its own result, and is its own last prompt.
+func TestTakeBackOvertakenByAPrompt(t *testing.T) {
+	stopped, next, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	released := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(released)
+	f := rewinding(canRewind, steps(
+		user("id2"), claudetest.Send(running), signal(stopped),
+		dropOf("id2", false),
+		claudetest.Expect(`{"type":"control_request","request":{"subtype":"interrupt"}}`), claudeSays(`{"still_queued":[]}`),
+		user("id3"), signal(next), claudetest.Until(release),
+		// claude ends the stopped turn only now.
+		echo("id2"),
+		sendf(`{"type":"user","uuid":"mark-id2","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}`),
+		sendf(`{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming",`+names("id2")+`}`),
+		claudetest.Send(idle),
+		echo("id3"), result(names("id3")), claudetest.Send(idle),
+	)...)
+	p, sid := startOpen(t, nil, f)
+	w := p.prompt(t, sid, "go on")
+	wait(t, stopped, "the prompt written")
+	p.cancelNow(t, sid)
+	stopsWith(t, w, "cancelled")
+	asked := p.askTakeBack(t, sid)
+	s, _ := p.agent.session(sid)
+	eventually(t, "the take-back waiting", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.last.asked
+	})
+	w3 := p.prompt(t, sid, "something else")
+	wait(t, next, "the next prompt written")
+	if got := p.takeBackAnswer(t, asked); got != (TakeBackResponse{Outcome: Kept, Reason: "laterWork"}) {
+		t.Errorf("%+v", got)
+	}
+	released()
+	stopsWith(t, w3, "end_turn")
+	if got := p.takeBack(t, sid); got != (TakeBackResponse{Outcome: Kept, Reason: "notStopped"}) {
+		t.Errorf("the next prompt: %+v", got)
+	}
+	<-f.Played()
+	p.closed(t, sid, f) // no rewind written
 }

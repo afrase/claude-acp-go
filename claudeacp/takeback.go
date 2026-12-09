@@ -110,6 +110,18 @@ func (p *sent) overLocked() {
 	}
 }
 
+// sentLocked makes p the last prompt. The one before stays in claude's
+// conversation: a take-back of it that waits for its stopped turn's end
+// ends at once, kept as laterWork, rather than wait for a result it
+// would no longer know as that prompt's.
+func (s *session) sentLocked(p *sent) {
+	if q := s.last; q != nil {
+		q.later = true
+		q.overLocked()
+	}
+	s.last = p
+}
+
 // stoppedLocked notes that a cancel stopped t; held: its result came
 // already.
 func (s *session) stoppedLocked(t *turn) {
