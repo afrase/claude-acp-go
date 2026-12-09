@@ -284,6 +284,57 @@ type RewindResult struct {
 	Raw          json.RawMessage `json:"-"`
 }
 
+// ConversationRewind is claude's answer to RewindConversation. Rewound
+// false says nothing was cut, and Reason why in claude's words:
+// "turn_running" (a turn runs: the rewind is refused, not queued),
+// "target_not_found" and others.
+type ConversationRewind struct {
+	Rewound           bool   `json:"rewound"`
+	Reason            string `json:"reason"`
+	TargetMessageUUID string `json:"targetMessageUuid"`
+	// PrefillText is the target message's text, for the prompt box.
+	PrefillText string `json:"prefillText"`
+	// PrecedingAssistantUUID is the message the conversation now ends
+	// with; "" when it ends before any.
+	PrecedingAssistantUUID  string          `json:"precedingAssistantUuid"`
+	RemovedUserMessageUUIDs []string        `json:"removedUserMessageUuids"`
+	FirstRemovedUUIDs       []string        `json:"firstRemovedUuids"`
+	LastKeptUUIDs           []string        `json:"lastKeptUuids"`
+	Raw                     json.RawMessage `json:"-"`
+}
+
+// RewindConversation cuts the conversation back to just before the user
+// message userMessageID, in place: the same session, and the model never
+// sees that message or what followed it again. claude refuses while a
+// turn runs (Reason "turn_running"), so a stopped turn's result must have
+// come first. Background tasks go on, and what they report lands on the
+// conversation as cut. Files aren't put back (RewindFiles does that).
+// The transcript isn't rewritten: claude appends a record that says
+// where the conversation goes on (package sessions follows it).
+//
+// replacesRestart tells claude the rewind stands in for a restart of the
+// session; a claude without the "rewind_replaces_restart_v1" capability
+// ignores it.
+//
+// The request isn't in claude's published protocol; it was seen on Claude
+// Code 2.1.339. A claude without it answers a *ControlError, code
+// "unsupported_request".
+func (s *Session) RewindConversation(ctx context.Context, userMessageID string, replacesRestart bool) (*ConversationRewind, error) {
+	payload, err := s.request(ctx, struct {
+		ask
+		TargetMessageUUID string `json:"target_message_uuid"`
+		ReplacesRestart   bool   `json:"replaces_restart,omitempty"`
+	}{ask{"rewind_conversation"}, userMessageID, replacesRestart}, true)
+	if err != nil {
+		return nil, err
+	}
+	r := &ConversationRewind{Raw: payload}
+	if err := decodeAnswer("rewind_conversation", payload, r); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
 // RewindFiles puts the files claude changed back as they were when the
 // user message userMessageID was sent.
 func (s *Session) RewindFiles(ctx context.Context, userMessageID string, dryRun bool) (*RewindResult, error) {

@@ -59,6 +59,20 @@ func TestRequests(t *testing.T) {
 				r, err := s.RewindFiles(ctx, "u1", true)
 				return []any{r.CanRewind, r.FilesChanged, r.Insertions}, err
 			}, `[true,["a.go"],2]`},
+		// As Claude Code 2.1.339 answered, after a stopped turn's result.
+		{"rewind_conversation", `{}`, `{"subtype":"rewind_conversation","target_message_uuid":"u2"}`,
+			`{"rewound":true,"targetMessageUuid":"u2","prefillText":"Do this","precedingAssistantUuid":"a1",` +
+				`"removedUserMessageUuids":["u2","u3"],"firstRemovedUuids":["u2","u3"],"lastKeptUuids":["u1","a1"]}`,
+			func(s *claudeagent.Session) (any, error) {
+				r, err := s.RewindConversation(ctx, "u2", false)
+				return []any{r.Rewound, r.TargetMessageUUID, r.PrefillText, r.PrecedingAssistantUUID, r.RemovedUserMessageUUIDs, r.LastKeptUUIDs}, err
+			}, `[true,"u2","Do this","a1",["u2","u3"],["u1","a1"]]`},
+		{"rewind_conversation refused", `{}`, `{"subtype":"rewind_conversation","target_message_uuid":"u2","replaces_restart":true}`,
+			`{"rewound":false,"prefillText":null,"precedingAssistantUuid":null,"error":"turn running","reason":"turn_running"}`,
+			func(s *claudeagent.Session) (any, error) {
+				r, err := s.RewindConversation(ctx, "u2", true)
+				return []any{r.Rewound, r.Reason, r.PrefillText}, err
+			}, `[false,"turn_running",""]`},
 		{"interrupt with a receipt", `{"capabilities":["interrupt_receipt_v1"]}`, `{"subtype":"interrupt"}`, `{"still_queued":["u2"]}`,
 			func(s *claudeagent.Session) (any, error) {
 				r, err := s.Interrupt(ctx)

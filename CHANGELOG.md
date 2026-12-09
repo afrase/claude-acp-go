@@ -4,6 +4,7 @@ All notable changes to this module. It follows [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `claudeagent`: `Session.RewindConversation` and `ConversationRewind`, claude's `rewind_conversation`: the conversation cut back to just before a user message, with claude's answer (`Rewound`, `Reason`, `PrefillText`, the uuids it removed and kept).
 - `claudeagent/sessions`: the conversation follows a rewind. claude doesn't rewrite the transcript after `rewind_conversation`: the cut messages stay, and a `last-prompt` record with `rewound` says where the conversation goes on (`leafUuid`). The chain started at the newest message, so `Messages`, `QueuedPrompts` and a `session/load` straight after a rewind showed what was cut, until something was written after it. Now a rewind newer than the newest message starts the chain at its `leafUuid`, as claude's `--resume` does.
 
 ## v0.8.3 (2026-12-02)
