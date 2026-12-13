@@ -5,6 +5,7 @@ All notable changes to this module. It follows [Semantic Versioning](https://sem
 ## v0.9.1 (2026-12-14)
 
 - `claudeagent/sessions`: `Delete` also removes the session's `session-env/<session id>` folder in claude's config folder when it is empty. claude makes that folder for a session that ran a command and leaves it, empty, when the session ends, so every deleted session that had run a command left an empty folder behind, and a client that deletes many short sessions piled them up. A folder that holds anything, or is a link, stays; a missing one is no error.
+- The module asks for Go 1.27.5, for its fixes to `net/http` (GO-2026-7052) and `encoding/json` (GO-2026-7038).
 
 ## v0.9.0 (2026-12-09)
 
