@@ -66,8 +66,9 @@ type Store struct {
 	ConfigDir string
 }
 
-// projects returns the projects folder in the config folder.
-func (s Store) projects() (string, error) {
+// configDir returns the CLI's config folder: ConfigDir, else
+// $CLAUDE_CONFIG_DIR, else ~/.claude.
+func (s Store) configDir() (string, error) {
 	configDir := s.ConfigDir
 	if configDir == "" {
 		configDir = os.Getenv("CLAUDE_CONFIG_DIR")
@@ -78,6 +79,15 @@ func (s Store) projects() (string, error) {
 			return "", fmt.Errorf("sessions: finding Claude's config folder: %w", err)
 		}
 		configDir = filepath.Join(home, ".claude")
+	}
+	return configDir, nil
+}
+
+// projects returns the projects folder in the config folder.
+func (s Store) projects() (string, error) {
+	configDir, err := s.configDir()
+	if err != nil {
+		return "", err
 	}
 	return filepath.Join(configDir, "projects"), nil
 }

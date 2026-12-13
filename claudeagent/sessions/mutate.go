@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -270,16 +271,18 @@ func writeNew(path string, data []byte) error {
 
 // Delete removes session id's transcript and its folder (its subagents'
 // transcripts and the like) for good, from every project folder Get would
-// look in. A session that isn't there is no error. A running CLI writes to
-// a transcript as it ends, so stop the session's process first.
+// look in, and the session's session-env folder in the config folder when
+// it is empty. A session that isn't there is no error. A running CLI
+// writes to a transcript as it ends, so stop the session's process first.
 func (s Store) Delete(id, cwd string) error {
 	if err := checkID(id); err != nil {
 		return err
 	}
-	projects, err := s.projects()
+	configDir, err := s.configDir()
 	if err != nil {
 		return err
 	}
+	projects := filepath.Join(configDir, "projects")
 	// Every folder, not just the first with the transcript: the CLI leaves
 	// empty transcripts in some, and one ahead of the real one must not
 	// keep it.
@@ -292,5 +295,44 @@ func (s Store) Delete(id, cwd string) error {
 			return err
 		}
 	}
-	return nil
+	return removeEmptyDir(filepath.Join(configDir, "session-env", id))
+}
+
+// removeEmptyDir removes dir when it is a folder, not a link, and holds
+// nothing. The CLI makes <config>/session-env/<id> for a session that ran
+// a command, and leaves it, empty, once the session ends; one that holds
+// something is the CLI's and stays. A dir that isn't there is no error.
+func removeEmptyDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	err = os.Remove(dir) // removes a folder only when it is empty
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if empty, rerr := isEmptyDir(dir); rerr == nil && !empty {
+		return nil
+	}
+	return err
+}
+
+// isEmptyDir says whether dir holds nothing.
+func isEmptyDir(dir string) (bool, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	_, err = f.Readdirnames(1)
+	if errors.Is(err, io.EOF) {
+		return true, nil
+	}
+	return false, err
 }

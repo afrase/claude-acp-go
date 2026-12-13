@@ -302,6 +302,131 @@ func TestDelete(t *testing.T) {
 	}
 }
 
+// Delete takes the session's session-env folder, which the CLI makes for
+// a session that ran a command, when it is empty; one holding anything, a
+// link, and another session's stay.
+func TestDeleteSessionEnv(t *testing.T) {
+	mkdir := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exists := func(t *testing.T, path string) bool {
+		t.Helper()
+		_, err := os.Lstat(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+	del := func(t *testing.T, config, id string) {
+		t.Helper()
+		if err := (Store{ConfigDir: config}).Delete(id, ""); err != nil {
+			t.Fatalf("Delete = %v", err)
+		}
+	}
+
+	t.Run("empty", func(t *testing.T) {
+		config, _, dir := project(t)
+		id, other := newUUID(), newUUID()
+		transcript(t, dir, id, text("user", "u", "", "q"))
+		env := filepath.Join(config, "session-env")
+		mkdir(t, filepath.Join(env, id))
+		mkdir(t, filepath.Join(env, other))
+		del(t, config, id)
+		if exists(t, filepath.Join(env, id)) {
+			t.Error("the empty session-env folder stayed")
+		}
+		if !exists(t, filepath.Join(env, other)) {
+			t.Error("another session's session-env folder went")
+		}
+		if !exists(t, env) {
+			t.Error("the session-env folder itself went")
+		}
+	})
+
+	t.Run("from CLAUDE_CONFIG_DIR", func(t *testing.T) {
+		config := t.TempDir()
+		t.Setenv("CLAUDE_CONFIG_DIR", config)
+		id := newUUID()
+		mkdir(t, filepath.Join(config, "session-env", id))
+		del(t, "", id)
+		if exists(t, filepath.Join(config, "session-env", id)) {
+			t.Error("the empty session-env folder stayed")
+		}
+	})
+
+	t.Run("holding a file", func(t *testing.T) {
+		config := t.TempDir()
+		id := newUUID()
+		file := filepath.Join(config, "session-env", id, "env")
+		mkdir(t, filepath.Dir(file))
+		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		del(t, config, id)
+		if !exists(t, file) {
+			t.Error("a session-env folder holding a file went")
+		}
+	})
+
+	t.Run("a link", func(t *testing.T) {
+		config := t.TempDir()
+		id := newUUID()
+		target := filepath.Join(t.TempDir(), "elsewhere")
+		mkdir(t, target)
+		mkdir(t, filepath.Join(config, "session-env"))
+		link := filepath.Join(config, "session-env", id)
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+		del(t, config, id)
+		if !exists(t, link) {
+			t.Error("a link named for the session went")
+		}
+		if !exists(t, target) {
+			t.Error("the link's empty target went")
+		}
+	})
+
+	t.Run("a file", func(t *testing.T) {
+		config := t.TempDir()
+		id := newUUID()
+		mkdir(t, filepath.Join(config, "session-env"))
+		file := filepath.Join(config, "session-env", id)
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		del(t, config, id)
+		if !exists(t, file) {
+			t.Error("a file named for the session went")
+		}
+	})
+
+	t.Run("missing", func(t *testing.T) {
+		config := t.TempDir()
+		del(t, config, newUUID())
+		mkdir(t, filepath.Join(config, "session-env"))
+		del(t, config, newUUID())
+	})
+
+	t.Run("a path for an id", func(t *testing.T) {
+		config := t.TempDir()
+		id := newUUID()
+		env := filepath.Join(config, "session-env", id)
+		mkdir(t, env)
+		for _, bad := range []string{"../session-env/" + id, id + "/", "./" + id} {
+			if err := (Store{ConfigDir: config}).Delete(bad, ""); !errors.Is(err, ErrInvalidID) {
+				t.Errorf("Delete(%q) = %v, want ErrInvalidID", bad, err)
+			}
+		}
+		if !exists(t, env) {
+			t.Error("a refused id removed a folder")
+		}
+	})
+}
+
 // An empty transcript in a folder looked in first doesn't keep the real
 // one, whether the folders are a repository's worktrees or every folder.
 func TestDeleteBehindEmptyTranscript(t *testing.T) {

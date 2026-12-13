@@ -48,11 +48,12 @@ func (a *agent) ListSessions(_ context.Context, req *acp.ListSessionsRequest) (*
 	return resp, nil
 }
 
-// DeleteSession deletes a session's transcripts for good. An open one is
-// closed first, and claude has exited before its files go, since claude
-// writes to its transcript as it ends: one closing already is waited
-// for, and a load of it runs before or after, not beside. One claude has
-// no transcript of is deleted already.
+// DeleteSession deletes a session's transcripts for good, and its
+// session-env folder when that is empty. An open one is closed first, and
+// claude has exited before its files go, since claude writes to its
+// transcript as it ends: one closing already is waited for, and a load of
+// it runs before or after, not beside. One claude has no transcript of is
+// deleted already.
 //
 //nolint:contextcheck // closing runs to its end: the request's ctx doesn't bound it
 func (a *agent) DeleteSession(_ context.Context, req *acp.DeleteSessionRequest) (*acp.DeleteSessionResponse, error) {
