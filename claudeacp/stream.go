@@ -257,6 +257,9 @@ func (s *session) assistant(m *claudeagent.Assistant) {
 			s.title.heard(key, b.Text)
 			if rest, ok := strings.CutPrefix(b.Text, sent); ok && rest != "" {
 				s.chunk("agent_message_chunk", key, id, acp.ContentBlock{Text: &acp.TextContent{Text: rest}})
+				if key == "" && m.Message.Model == synthetic {
+					s.ownText()
+				}
 			}
 		case "thinking":
 			if rest, ok := strings.CutPrefix(b.Thinking, sent); ok && rest != "" {
@@ -309,6 +312,19 @@ func (s *session) top(m *claudeagent.Assistant) bool {
 	return true
 }
 
+// ownText marks the turn claude's own text ("<synthetic>") is of as
+// having shown text, as a notice does: the running one, else the next,
+// since claude sends a slash command's output before its echo of the
+// command (2.1.346). The model's text marks only a running turn: a turn
+// claude ran by itself isn't the queued prompt's.
+func (s *session) ownText() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t := s.noticedLocked(); t != nil && !s.dropTop {
+		t.textSent = true
+	}
+}
+
 // imageOf is an image block as ACP's image, from its data or its URL;
 // false for one with neither.
 func imageOf(b claudeagent.Block) (*acp.ImageContent, bool) {
@@ -324,15 +340,13 @@ func imageOf(b claudeagent.Block) (*acp.ImageContent, bool) {
 
 // chunk sends a message or thought chunk. One of a subagent's says whose
 // (its Agent call's id); a top-level one of stopped work is dropped. Top-
-// level text marks the turn it is of as having shown text, as a notice
-// does: the running one, else the next, since claude sends a slash
-// command's output before its echo of the command (2.1.346).
+// level text marks the running turn as having shown text.
 func (s *session) chunk(kind, parent, msgID string, c acp.ContentBlock) {
 	if parent == "" {
 		s.mu.Lock()
 		drop := s.dropTop
-		if t := s.noticedLocked(); !drop && t != nil && kind == "agent_message_chunk" {
-			t.textSent = true
+		if !drop && s.active != nil && kind == "agent_message_chunk" {
+			s.active.textSent = true
 		}
 		s.mu.Unlock()
 		if drop {

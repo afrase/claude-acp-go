@@ -467,6 +467,7 @@ func (s *session) localOutput(m *claudeagent.LocalCommandOutput) {
 	}
 	s.st.local = append(s.st.local, noticeText(m.Content))
 	s.chunk("agent_message_chunk", "", m.UUID, acp.ContentBlock{Text: &acp.TextContent{Text: m.Content}})
+	s.ownText()
 }
 
 // refusal keeps why the model refused a top-level response, from stop
