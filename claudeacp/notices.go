@@ -459,14 +459,13 @@ func (ts *tools) memoryRecall(m *claudeagent.MemoryRecall) {
 }
 
 // localOutput is what a slash command claude ran itself printed (/context
-// among them): message text. The turn's result text follows it as a
-// second message, as claude-agent-acp sends both; a client that wants
-// the command's output reads the last.
+// among them): message text. The turn's result repeats it; that isn't
+// shown again (result), where claude-agent-acp sends both.
 func (s *session) localOutput(m *claudeagent.LocalCommandOutput) {
 	if m.Content == "" || s.tools.compactFailure(m.Content) {
 		return
 	}
-	s.st.local = true
+	s.st.local = append(s.st.local, noticeText(m.Content))
 	s.chunk("agent_message_chunk", "", m.UUID, acp.ContentBlock{Text: &acp.TextContent{Text: m.Content}})
 }
 

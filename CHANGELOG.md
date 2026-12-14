@@ -2,6 +2,10 @@
 
 All notable changes to this module. It follows [Semantic Versioning](https://semver.org); until 1.0, a minor version may change the API.
 
+## Unreleased
+
+- `claudeacp`: a slash command claude runs itself (`/context`, `/cost`, `/autocompact`…) shows its output once. Claude Code 2.1.346 sends that output as a `"<synthetic>"` assistant message before its echo of the command, then the turn's result repeats it. The message's text counted as text the turn showed only once the echo had started the turn, so the result's text went out too, as a second `agent_message_chunk` with the result's uuid, and a client showed the output twice. Top-level text now counts for the running turn, else the next one, as a notice does. A `system/local_command_output` (older claude) is also shown once: the result's text went out after it on purpose, as claude-agent-acp sends both; now it goes only when it says something else.
+
 ## v0.9.1 (2026-12-14)
 
 - `claudeagent/sessions`: `Delete` also removes the session's `session-env/<session id>` folder in claude's config folder when it is empty. claude makes that folder for a session that ran a command and leaves it, empty, when the session ends, so every deleted session that had run a command left an empty folder behind, and a client that deletes many short sessions piled them up. A folder that holds anything, or is a link, stays; a missing one is no error.

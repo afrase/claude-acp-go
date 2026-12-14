@@ -19,7 +19,7 @@ type stream struct {
 	usage     claudeagent.Usage    // the last top-level message's
 	used      int                  // tokens in the context window
 	counted   bool                 // a top-level message said its counts, this turn
-	local     bool                 // a slash command claude ran itself printed, this turn
+	local     []string             // what slash commands claude ran itself printed, this turn (noticeText)
 	refused   string               // why the model refused, this turn
 	noticed   map[string]bool      // tool uses a notice was sent for, this turn
 	login     bool                 // claude said it isn't signed in, this turn
@@ -304,13 +304,16 @@ func imageOf(b claudeagent.Block) (*acp.ImageContent, bool) {
 }
 
 // chunk sends a message or thought chunk. One of a subagent's says whose
-// (its Agent call's id); a top-level one of stopped work is dropped.
+// (its Agent call's id); a top-level one of stopped work is dropped. Top-
+// level text marks the turn it is of as having shown text, as a notice
+// does: the running one, else the next, since claude sends a slash
+// command's output before its echo of the command (2.1.346).
 func (s *session) chunk(kind, parent, msgID string, c acp.ContentBlock) {
 	if parent == "" {
 		s.mu.Lock()
 		drop := s.dropTop
-		if !drop && s.active != nil && kind == "agent_message_chunk" {
-			s.active.textSent = true
+		if t := s.noticedLocked(); !drop && t != nil && kind == "agent_message_chunk" {
+			t.textSent = true
 		}
 		s.mu.Unlock()
 		if drop {

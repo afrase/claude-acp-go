@@ -106,16 +106,41 @@ func TestCompactionOutcomeFirst(t *testing.T) {
 	}
 }
 
-// /context's output comes twice, as claude's printed output and as its
-// result's text: clients read the last.
+// A slash command's output is shown once: claude prints it, then its
+// result repeats it. A result that says something else is shown too.
 func TestLocalCommand(t *testing.T) {
+	for _, tc := range []struct {
+		result string
+		want   []string
+	}{
+		{"## Context Usage", []string{"text:o1:## Context Usage"}},
+		{"## Context Usage\\n", []string{"text:o1:## Context Usage"}},
+		{"Done.", []string{"text:o1:## Context Usage", "text:r1:Done."}},
+	} {
+		f := fake(user("id2"),
+			sendf(`{"type":"system","subtype":"local_command_output","uuid":"o1","content":"## Context Usage"}`),
+			claudetest.Send(`{"type":"result","subtype":"success","uuid":"r1","result":"`+tc.result+`","total_cost_usd":0}`),
+			claudetest.Send(idle))
+		p := start(t, nil, f)
+		stopsWith(t, p.prompt(t, p.open(t), "/context"), "end_turn")
+		if got := p.texts(); !slices.Equal(got, tc.want) {
+			t.Errorf("%q: %q", tc.result, got)
+		}
+	}
+}
+
+// claude (2.1.346) sends a slash command's output as a "<synthetic>"
+// message before its echo of the command, then the result repeats it:
+// it is shown once, as the message.
+func TestLocalCommandBeforeEcho(t *testing.T) {
 	f := fake(user("id2"),
-		sendf(`{"type":"system","subtype":"local_command_output","uuid":"o1","content":"## Context Usage"}`),
-		claudetest.Send(`{"type":"result","subtype":"success","uuid":"r1","result":"## Context Usage","total_cost_usd":0}`),
+		claudetest.Send(`{"type":"assistant","message":{"id":"m1","model":"<synthetic>","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Window: auto"}]},"parent_tool_use_id":null,"uuid":"a1","local_command_run":{"command":"autocompact","args":""}}`),
+		echo("id2"),
+		claudetest.Send(`{"type":"result","subtype":"success","uuid":"r1","result":"Window: auto","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0},`+names("id2")+`}`),
 		claudetest.Send(idle))
 	p := start(t, nil, f)
-	stopsWith(t, p.prompt(t, p.open(t), "/context"), "end_turn")
-	if got := p.texts(); !slices.Equal(got, []string{"text:o1:## Context Usage", "text:r1:## Context Usage"}) {
+	stopsWith(t, p.prompt(t, p.open(t), "/autocompact"), "end_turn")
+	if got := p.texts(); !slices.Equal(got, []string{"text:m1:Window: auto"}) {
 		t.Errorf("%q", got)
 	}
 }

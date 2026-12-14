@@ -60,8 +60,9 @@ func (w *window) sendLocked(u shownUsage, cost *acp.Cost, meta map[string]any) {
 // the model wrote none (no output tokens: claude answered alone), as
 // claude-agent-acp does; not when it showed a compaction, whose call has
 // said what the result's text says, or a notice that said it (a hook's
-// block). A slash command's output is always shown. Then the turn engine
-// ends the turn.
+// block). A slash command's output is shown once: a result that repeats
+// what the command printed isn't shown again, one that says more is.
+// Then the turn engine ends the turn.
 func (s *session) result(r *claudeagent.Result) {
 	s.resultWindow(r, s.st.model)
 	compacted := s.tools.compactionShown()
@@ -69,7 +70,8 @@ func (s *session) result(r *claudeagent.Result) {
 	user := s.userLaneLocked(r)
 	t := s.targetLocked(s.namedLocked(resultIDs(r)))
 	untold := t != nil && !t.textSent && r.Usage.OutputTokens == 0 && !slices.Contains(t.notices, noticeText(r.Result))
-	fallback := user && t != nil && (untold || s.st.local) && !compacted && !s.dropTop && r.Subtype == "success" && !r.IsError && r.Result != ""
+	retold := len(s.st.local) > 0 && !slices.Contains(s.st.local, noticeText(r.Result))
+	fallback := user && t != nil && (untold || retold) && !compacted && !s.dropTop && r.Subtype == "success" && !r.IsError && r.Result != ""
 	why := endedTurn
 	if s.dropTop || t != nil && t.cancelled {
 		why = endedCancel
@@ -95,7 +97,7 @@ func (s *session) result(r *claudeagent.Result) {
 	}
 	end := ending{errorKind: s.st.errorKind, incomplete: incomplete, spent: s.st.resultSpend(r, s.st.model),
 		login: s.st.login || r.IsError && strings.Contains(r.Result, "Please run /login")}
-	s.st.local, s.st.refused, s.st.login, s.st.counted, s.st.errorKind = false, "", false, false, ""
+	s.st.local, s.st.refused, s.st.login, s.st.counted, s.st.errorKind = nil, "", false, false, ""
 	clear(s.st.noticed)
 	if s.fastState(r.FastModeState, r.FastModeDisabledReason) {
 		s.cfg.sendOptions()
