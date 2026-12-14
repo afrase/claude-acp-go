@@ -2,9 +2,9 @@
 
 All notable changes to this module. It follows [Semantic Versioning](https://semver.org); until 1.0, a minor version may change the API.
 
-## Unreleased
+## v0.9.2 (2026-12-14)
 
-- `claudeacp`: a slash command claude runs itself (`/context`, `/cost`, `/autocompact`…) shows its output once. Claude Code 2.1.346 sends that output as a `"<synthetic>"` assistant message before its echo of the command, then the turn's result repeats it. The message's text counted as text the turn showed only once the echo had started the turn, so the result's text went out too, as a second `agent_message_chunk` with the result's uuid, and a client showed the output twice. Top-level text now counts for the running turn, else the next one, as a notice does. A `system/local_command_output` (older claude) is also shown once: the result's text went out after it on purpose, as claude-agent-acp sends both; now it goes only when it says something else.
+- `claudeacp`: a slash command claude runs itself (`/context`, `/cost`, `/autocompact`…) shows its output once. Claude Code 2.1.346 sends that output as a `"<synthetic>"` assistant message before its echo of the command, then the turn's result repeats it. The message's text counted as text the turn showed only once the echo had started the turn, so the result's text went out too, as a second `agent_message_chunk` with the result's uuid, and a client showed the output twice. claude's own text now counts for the running turn, else the next one, as a notice does; the model's text still counts only for the running turn. A `system/local_command_output` (older claude) is also shown once: the result's text went out after it on purpose, as claude-agent-acp sends both; now it goes only when it says something else.
 - `claudeacp`: a slash command's output is not shown again after a `/compact` that follows it. Claude Code 2.1.346 sends that `"<synthetic>"` message again after the compaction's boundary, with its uuid but a new message id, so a client showed the output a second time, under the `/compact`. One of claude's own messages it sent before is now dropped by its uuid.
 
 ## v0.9.1 (2026-12-14)
