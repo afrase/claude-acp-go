@@ -3,6 +3,7 @@ package claudeacp
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -141,6 +142,31 @@ func TestLocalCommandBeforeEcho(t *testing.T) {
 	p := start(t, nil, f)
 	stopsWith(t, p.prompt(t, p.open(t), "/autocompact"), "end_turn")
 	if got := p.texts(); !slices.Equal(got, []string{"text:m1:Window: auto"}) {
+		t.Errorf("%q", got)
+	}
+}
+
+// claude sends a slash command's output again after a /compact that
+// follows it, with the same uuid: it was shown, and isn't again.
+func TestLocalCommandAfterCompact(t *testing.T) {
+	cost := `{"type":"assistant","message":{"id":"%s","model":"<synthetic>","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Cost: $1"}]},"parent_tool_use_id":null,"uuid":"a1","local_command_run":{"command":"cost","args":""}}`
+	f := fake(user("id2"),
+		claudetest.Send(fmt.Sprintf(cost, "m1")),
+		echo("id2"),
+		claudetest.Send(`{"type":"result","subtype":"success","uuid":"r1","result":"Cost: $1","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0},`+names("id2")+`}`),
+		claudetest.Send(idle),
+		user("id3"),
+		sendf(`{"type":"system","subtype":"status","status":"compacting","uuid":"c3"}`),
+		sendf(`{"type":"system","subtype":"status","status":null,"compact_result":"success"}`),
+		sendf(`{"type":"system","subtype":"compact_boundary","uuid":"b3","compact_metadata":{"trigger":"manual","pre_tokens":900,"post_tokens":80}}`),
+		claudetest.Send(fmt.Sprintf(cost, "m2")),
+		echo("id3"),
+		claudetest.Send(`{"type":"result","subtype":"success","uuid":"r2","result":"","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0},`+names("id3")+`}`),
+		claudetest.Send(idle))
+	p, sid := startOpen(t, nil, f)
+	stopsWith(t, p.prompt(t, sid, "/cost"), "end_turn")
+	stopsWith(t, p.prompt(t, sid, "/compact"), "end_turn")
+	if got := p.texts(); !slices.Equal(got, []string{"text:m1:Cost: $1"}) {
 		t.Errorf("%q", got)
 	}
 }

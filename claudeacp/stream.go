@@ -23,6 +23,7 @@ type stream struct {
 	refused   string               // why the model refused, this turn
 	noticed   map[string]bool      // tool uses a notice was sent for, this turn
 	login     bool                 // claude said it isn't signed in, this turn
+	own       map[string]bool      // the uuids of claude's own top-level messages ("<synthetic>") handled
 	lastSpend spend                // the last result's modelUsage; nil before the first
 }
 
@@ -34,7 +35,9 @@ type streamed struct {
 	done   int
 }
 
-func (st *stream) init() { st.msgs, st.noticed = map[string]*streamed{}, map[string]bool{} }
+func (st *stream) init() {
+	st.msgs, st.noticed, st.own = map[string]*streamed{}, map[string]bool{}, map[string]bool{}
+}
 
 // handle maps one of claude's messages: to updates, and to turns'
 // starts and ends.
@@ -232,21 +235,8 @@ func (s *session) messageDelta(ev claudeagent.Event) {
 // didn't stream goes now, which is all of it when nothing streamed.
 func (s *session) assistant(m *claudeagent.Assistant) {
 	key, id := m.ParentToolUseID, m.Message.ID
-	if key == "" {
-		if signIn(m) { // the turn fails asking for a sign-in instead
-			s.st.login = true
-			return
-		}
-		// claude's own messages (an API error, a limit, a command's
-		// output) are "<synthetic>": the session's model is the last real
-		// one's, as claude-agent-acp keeps it. Their error still counts.
-		if m.Message.Model != synthetic {
-			s.st.model = m.Message.Model
-		}
-		s.st.errorKind = m.Error
-		if m.Message.StopReason == "refusal" {
-			s.refusal(m.Message.StopDetails, "")
-		}
+	if key == "" && !s.top(m) {
+		return
 	}
 	msg := s.st.msgs[key]
 	if msg == nil || msg.id != id {
@@ -288,6 +278,35 @@ func (s *session) assistant(m *claudeagent.Assistant) {
 			}
 		}
 	}
+}
+
+// top is what a top-level message says of the session; false when its
+// content isn't shown: one claude sent before, again after a /compact
+// that followed it (a slash command's output, 2.1.346, under a new
+// message id but its uuid), or the stand-in text of a turn that fails
+// asking for a sign-in.
+func (s *session) top(m *claudeagent.Assistant) bool {
+	if m.Message.Model == synthetic && m.UUID != "" {
+		if s.st.own[m.UUID] {
+			return false
+		}
+		s.st.own[m.UUID] = true
+	}
+	if signIn(m) {
+		s.st.login = true
+		return false
+	}
+	// claude's own messages (an API error, a limit, a command's output)
+	// are "<synthetic>": the session's model is the last real one's, as
+	// claude-agent-acp keeps it. Their error still counts.
+	if m.Message.Model != synthetic {
+		s.st.model = m.Message.Model
+	}
+	s.st.errorKind = m.Error
+	if m.Message.StopReason == "refusal" {
+		s.refusal(m.Message.StopDetails, "")
+	}
+	return true
 }
 
 // imageOf is an image block as ACP's image, from its data or its URL;
