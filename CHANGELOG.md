@@ -2,7 +2,7 @@
 
 All notable changes to this module. It follows [Semantic Versioning](https://semver.org); until 1.0, a minor version may change the API.
 
-## Unreleased
+## v0.9.3 (2026-12-17)
 
 - `claudeacp`: a slash command claude runs itself no longer names the session. A session's first prompt of `/autocompact 300k` (or `/cost`, `/model`…) went into the text claude makes the title from, with the `"<synthetic>"` output claude printed for it, so the session was named after the setting and, asked only once, kept that name. A prompt that starts with one of claude's commands now counts only once the model answers it (a skill's prompt, with its answer), and claude's own text never counts: the next prompt names the session.
 
