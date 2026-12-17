@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	acp "github.com/afrase/acp-go/unstable"
 
@@ -87,4 +88,22 @@ func (c *commands) terminalOnly(names []string) {
 	if news {
 		c.sendAll()
 	}
+}
+
+// runs says prompt starts with one of claude's slash commands, by its
+// name or the client's for it: claude runs that, not the model.
+func (c *commands) runs(prompt string) bool {
+	first, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
+	if i := strings.IndexFunc(first, unicode.IsSpace); i >= 0 {
+		first = first[:i]
+	}
+	name, ok := strings.CutPrefix(first, "/")
+	if !ok || name == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Contains(c.terminal, name) || slices.ContainsFunc(c.list, func(cmd claudeagent.Command) bool {
+		return cmd.Name == name || clientName(cmd.Name) == name
+	})
 }

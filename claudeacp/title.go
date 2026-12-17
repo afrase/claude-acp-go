@@ -30,19 +30,49 @@ const (
 type titles struct {
 	mu    sync.Mutex
 	text  string // the conversation's latest words: prompts and top-level answers
+	cmd   string // a prompt that ran a slash command, heard once the model answers it
 	sent  string // the title the client has
 	asked bool   // claude was asked to make one
 	busy  bool   // a look is under way
 }
 
-// heard adds words of the conversation to what a title is made from:
-// the user's, and the main agent's (stream ""), not a subagent's.
+// heard adds the model's words to what a title is made from: the main
+// agent's (stream ""), not a subagent's. A slash command they answer (a
+// skill's) counts first.
 func (t *titles) heard(stream, text string) {
 	if text == "" || stream != "" {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.cmd != "" {
+		t.addLocked(t.cmd)
+		t.cmd = ""
+	}
+	t.addLocked(text)
+}
+
+// prompted adds a prompt's words to what a title is made from. One that
+// runs a slash command (command) waits for the model's answer: one claude
+// answers itself (/autocompact 300k, /cost) says nothing a title is of,
+// so the next prompt is the first that names the session.
+func (t *titles) prompted(text string, command bool) {
+	if text == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.cmd = ""
+	if command {
+		t.cmd = text
+		return
+	}
+	t.addLocked(text)
+}
+
+// addLocked adds words to what a title is made from, keeping the last
+// titleText bytes.
+func (t *titles) addLocked(text string) {
 	t.text += text + "\n"
 	if n := len(t.text); n > titleText {
 		t.text = strings.ToValidUTF8(t.text[n-titleText:], "")
@@ -74,8 +104,10 @@ func (t *titles) heardBefore(ms []sessions.Message) {
 			}
 			text = strings.Join(parts, "\n")
 		}
-		if text = strings.TrimSpace(text); !strings.HasPrefix(text, "<") {
-			t.heard("", text)
+		if text = strings.TrimSpace(text); text != "" && !strings.HasPrefix(text, "<") {
+			t.mu.Lock()
+			t.addLocked(text)
+			t.mu.Unlock()
 		}
 	}
 }
@@ -84,7 +116,7 @@ func (t *titles) heardBefore(ms []sessions.Message) {
 func (t *titles) reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.text, t.asked = "", false
+	t.text, t.cmd, t.asked = "", "", false
 }
 
 // look starts a look for the title: false when one is under way.

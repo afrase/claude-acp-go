@@ -144,3 +144,57 @@ func TestTitleAfterResume(t *testing.T) {
 		t.Errorf("made from %q, want %q", ask.Request.Description, want)
 	}
 }
+
+// A slash command claude runs itself (/autocompact) names nothing: not
+// its words, nor the output claude prints for it. The next prompt is the
+// first one a title is made from. A command the model answers (a skill)
+// counts with its answer.
+func TestTitleAfterCommand(t *testing.T) {
+	commands := `{"commands":[{"name":"autocompact","description":"Set the auto-compact window"},{"name":"bake","description":"Bake from a recipe"}]}`
+	output := `{"type":"assistant","message":{"id":"m1","model":"<synthetic>","role":"assistant","stop_reason":"end_turn",` +
+		`"content":[{"type":"text","text":"Auto-compact window set to 300k tokens"}]},"parent_tool_use_id":null,"uuid":"a1",` +
+		`"local_command_run":{"command":"autocompact","args":"300k"}}`
+	for _, tc := range []struct {
+		name, command string
+		answer        []claudetest.Step // claude's answer to the command
+		want          string
+	}{
+		{"local", "/autocompact 300k", []claudetest.Step{claudetest.Send(output)}, "Prune the roses by the gate\nSure.\n"},
+		{"alone", "/autocompact", []claudetest.Step{claudetest.Send(output)}, "Prune the roses by the gate\nSure.\n"},
+		{"skill", "/bake the rye loaf", []claudetest.Step{assistant(`{"type":"text","text":"Preheating the oven."}`)},
+			"/bake the rye loaf\nPreheating the oven.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			done := make(chan struct{})
+			steps := append([]claudetest.Step{user("id2")}, tc.answer...)
+			steps = append(steps, echo("id2"), result(names("id2")), claudetest.Send(idle))
+			steps = append(steps, twoTurns("id3", "id4", done)...)
+			f := started(commands, `"Garden roses"`, steps...)
+			p, sid := startOpen(t, nil, f)
+			eventually(t, "the commands", func() bool { return len(p.commandNames()) == 1 })
+			stopReason(p.prompt(t, sid, tc.command))
+			stopReason(p.prompt(t, sid, "Prune the roses by the gate"))
+			eventually(t, "the ask", func() bool { return len(responded(f)) == 1 })
+			stopReason(p.prompt(t, sid, "and the hedge"))
+			wait(t, done, "the script")
+			if _, err := p.CloseSession(context.Background(), &acp.CloseSessionRequest{SessionID: sid}); err != nil {
+				t.Fatal(err)
+			}
+			if got := responded(f); len(got) != 1 {
+				t.Fatalf("asked %q", got)
+			}
+			var ask struct {
+				Request struct{ Description string } `json:"request"`
+			}
+			if err := json.Unmarshal([]byte(responded(f)[0]), &ask); err != nil {
+				t.Fatal(err)
+			}
+			if ask.Request.Description != tc.want {
+				t.Errorf("made from %q, want %q", ask.Request.Description, tc.want)
+			}
+			if got := p.titles(); !slices.Equal(got, []string{"Garden roses"}) {
+				t.Errorf("titles %q", got)
+			}
+		})
+	}
+}

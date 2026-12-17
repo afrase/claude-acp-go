@@ -256,14 +256,16 @@ func (a *agent) Prompt(ctx context.Context, req *acp.PromptRequest) (*acp.Prompt
 		return nil, err
 	}
 	s.plan.again()
+	// Heard before it is sent, so a command's words wait for the model's
+	// answer before it can come.
+	for _, b := range req.Prompt {
+		if b.Text != nil {
+			s.title.prompted(b.Text.Text, s.cmds.runs(b.Text.Text))
+		}
+	}
 	t, err := s.send(ctx, content)
 	if err != nil {
 		return nil, err
-	}
-	for _, b := range req.Prompt {
-		if b.Text != nil {
-			s.title.heard("", b.Text.Text)
-		}
 	}
 	select {
 	case o := <-t.done:
