@@ -43,6 +43,8 @@ type window struct {
 	size     int        // 0 until known or guessed from the model's names
 	told     bool       // claude said it (get_context_usage): a result's doesn't replace it
 	gen      int        // one more at each model change, so an answer for the last model goes
+	asks     int        // claude's asks for the window so far, numbered in the order made
+	heard    int        // the latest ask whose answer counted: an earlier one's is older news
 	from     string     // the model claude switched from: a result's counts for it aren't this model's
 	provider string     // the backend's key (providerKey), for the cache
 	shown    shownUsage // the last usage_update sent
@@ -179,6 +181,14 @@ func (w *window) generation() int {
 	return w.gen
 }
 
+// ask numbers an ask for the window about to be made, for its answer.
+func (w *window) ask() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.asks++
+	return w.asks
+}
+
 // claudeWindow is the window an answer of get_context_usage says:
 // rawMaxTokens, which /context divides by, else maxTokens; 0 for none.
 func claudeWindow(u *claudeagent.ContextUsage) int {
@@ -199,6 +209,7 @@ func (w *window) left(model string) {
 // goroutine of its own: the request is written now, so it reaches claude
 // before what the session writes next, as claude-agent-acp's does.
 func (s *session) askWindow(ctx context.Context, gen int) {
+	n := s.win.ask()
 	// The answer outlives the request that asked: the session's end ends
 	// the wait.
 	call, err := s.cs.Begin(context.WithoutCancel(ctx), "get_context_usage", struct {
@@ -214,22 +225,25 @@ func (s *session) askWindow(ctx context.Context, gen int) {
 			s.log.Debug("reading the context window", "err", err)
 			return
 		}
-		s.win.answered(gen, claudeWindow(&u))
+		s.win.answered(gen, n, claudeWindow(&u))
 	})
 }
 
-// answered is claude's answer, size, to an ask of generation gen. It
-// counts unless another model came first. claude answers beside its
-// stream, so a usage_update may have gone out with the size before:
-// it is sent again with the answer's, so the meter doesn't wait for the
-// next one.
-func (w *window) answered(gen, size int) {
+// answered is claude's answer, size, to ask n of generation gen. It
+// counts unless another model came first, or a later ask's answer has
+// counted already: answers are handled on goroutines of their own (an
+// ask's before a prompt, the client's), so an earlier one's can come
+// last, saying a window claude has since changed (/autocompact). claude
+// answers beside its stream, so a usage_update may have gone out with
+// the size before: it is sent again with the answer's, so the meter
+// doesn't wait for the next one.
+func (w *window) answered(gen, n, size int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if size <= 0 || w.gen != gen {
+	if size <= 0 || w.gen != gen || n < w.heard {
 		return
 	}
-	w.size, w.told = size, true
+	w.size, w.told, w.heard = size, true, n
 	if w.shown.ok && w.shown.size != w.size {
 		w.shown.size = w.size
 		w.sendLocked(w.shown, nil, nil)

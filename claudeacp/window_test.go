@@ -1,6 +1,7 @@
 package claudeacp
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -134,5 +135,38 @@ func TestProviderKey(t *testing.T) {
 	c := providerKey([]string{"ANTHROPIC_BASE_URL=https://a", "HOME=/y"})
 	if a == b || a != c {
 		t.Errorf("%q %q %q", a, b, c)
+	}
+}
+
+// An answer counts only if no later ask's has: claude's answer to the
+// ask made as the session started, coming after the client's own ask has
+// been answered, says a window claude has since changed (/autocompact
+// between them), and must not replace the newer one.
+func TestWindowOlderAnswer(t *testing.T) {
+	release := make(chan struct{})
+	f := started(windowInit, `null`,
+		claudetest.Expect(`{"type":"control_request","request":{"subtype":"get_context_usage","detail":"summary"}}`),
+		claudetest.Until(release),
+		claudetest.Send(`{"type":"control_response","response":{"subtype":"success","request_id":"$req","response":{"rawMaxTokens":300000}}}`))
+	f.Respond(`{"type":"control_request","request":{"subtype":"get_context_usage","detail":"full"}}`,
+		`{"type":"control_response","response":{"subtype":"success","request_id":"$req","response":{"rawMaxTokens":400000}}}`)
+	windowScripted.Store(f, true)
+	p, sid := startOpen(t, nil, f)
+	var got json.RawMessage
+	if err := p.Call(t.Context(), ContextUsageMethod, ContextUsageRequest{SessionID: string(sid), Detail: "full"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	p.agent.mu.Lock()
+	s := p.agent.sessions[string(sid)]
+	p.agent.mu.Unlock()
+	close(release)
+	// The close waits for claude's last answer and what it was handed to.
+	if _, err := p.CloseSession(t.Context(), &acp.CloseSessionRequest{SessionID: sid}); err != nil {
+		t.Fatal(err)
+	}
+	s.win.mu.Lock()
+	defer s.win.mu.Unlock()
+	if s.win.size != 400_000 {
+		t.Errorf("the window %d, want the later ask's 400000", s.win.size)
 	}
 }

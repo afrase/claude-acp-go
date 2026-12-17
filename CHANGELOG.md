@@ -2,6 +2,10 @@
 
 All notable changes to this module. It follows [Semantic Versioning](https://semver.org); until 1.0, a minor version may change the API.
 
+## v0.9.4 (2026-12-17)
+
+- `claudeacp`: an older answer about the context window no longer sets the size back. The ask sent before each prompt is waited on apart from the session's own, so its answer could land after a newer one's (300k told after claude had said 400k, once `/autocompact` changed it), and the session kept the stale size. Each ask is now numbered as it is made, and an answer older than the last one counted is dropped.
+
 ## v0.9.3 (2026-12-17)
 
 - `claudeacp`: a slash command claude runs itself no longer names the session. A session's first prompt of `/autocompact 300k` (or `/cost`, `/model`…) went into the text claude makes the title from, with the `"<synthetic>"` output claude printed for it, so the session was named after the setting and, asked only once, kept that name. A prompt that starts with one of claude's commands now counts only once the model answers it (a skill's prompt, with its answer), and claude's own text never counts: the next prompt names the session.

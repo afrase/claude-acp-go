@@ -58,14 +58,14 @@ func (a *agent) contextUsage(ctx context.Context, params json.RawMessage) (json.
 	ask := struct {
 		Detail string `json:"detail,omitempty"`
 	}{req.Detail}
-	gen := s.win.generation()
+	gen, n := s.win.generation(), s.win.ask()
 	var out json.RawMessage
 	if err := s.cs.Request(ctx, "get_context_usage", ask, &out); err != nil {
 		return nil, err
 	}
 	var u claudeagent.ContextUsage
 	if json.Unmarshal(out, &u) == nil {
-		s.win.answered(gen, claudeWindow(&u))
+		s.win.answered(gen, n, claudeWindow(&u))
 	}
 	if t := bytes.TrimSpace(out); len(t) == 0 || bytes.Equal(t, []byte("null")) {
 		return json.RawMessage(`{}`), nil
