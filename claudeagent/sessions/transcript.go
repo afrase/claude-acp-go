@@ -112,7 +112,8 @@ func (e *entry) readMessage() {
 // the main conversation back to the first by parentUuid, oldest first, with
 // the tool calls and results of parallel calls that the walk misses put
 // back. logicalParentUuid (a compaction's link to what it replaced) isn't
-// followed: the compaction's summary stands for what came before. When
+// followed: the compaction's summary stands for what came before, with the
+// messages the compaction kept after it (withKept). When
 // claude rewound the conversation (rw) after its latest message, the walk
 // starts where the rewind left it; once a message follows the rewind, it
 // is on the kept branch and the latest anyway.
@@ -206,7 +207,7 @@ func (l links) up(e *entry) *entry {
 
 // walkBack is the chain from leaf back to the first record, oldest first,
 // a loop cut where it comes round, with the parallel calls the walk misses
-// put back.
+// and the messages a compaction kept put back.
 func (l links) walkBack(leaf *entry) []*entry {
 	var out []*entry
 	seen := map[string]bool{}
@@ -215,5 +216,37 @@ func (l links) walkBack(leaf *entry) []*entry {
 		out = append(out, cur)
 	}
 	slices.Reverse(out)
-	return recoverParallel(l.byUUID, l.order, out, seen)
+	return l.withKept(recoverParallel(l.byUUID, l.order, out, seen))
+}
+
+// withKept is a chain with the messages its compaction kept word for word
+// put back after the summary, as the CLI's resume has them. They were
+// written before the compaction, so the walk doesn't reach them: the
+// compact_boundary record the chain starts at names them.
+func (l links) withKept(chain []*entry) []*entry {
+	if len(chain) == 0 || chain[0].typ != "system" {
+		return chain
+	}
+	var rec struct {
+		Compact struct {
+			Kept struct {
+				Anchor string   `json:"anchorUuid"` // the summary
+				UUIDs  []string `json:"uuids"`
+			} `json:"preservedMessages"`
+		} `json:"compactMetadata"`
+	}
+	if json.Unmarshal(chain[0].raw, &rec) != nil {
+		return chain
+	}
+	at := slices.IndexFunc(chain, func(e *entry) bool { return e.uuid == rec.Compact.Kept.Anchor })
+	if at < 0 {
+		return chain
+	}
+	var kept []*entry
+	for _, u := range rec.Compact.Kept.UUIDs {
+		if e := l.byUUID[u]; e != nil && !slices.Contains(chain, e) {
+			kept = append(kept, e)
+		}
+	}
+	return slices.Insert(chain, at+1, kept...)
 }

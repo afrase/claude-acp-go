@@ -43,9 +43,10 @@ type Message struct {
 // the user and assistant messages on the chain of parentUuid links from the
 // latest message back, with every tool call and result of a turn that ran
 // tools in parallel. After a compaction the chain starts at its summary
-// (a user message with isCompactSummary). Meta messages and subagents'
-// are left out. An error matching fs.ErrNotExist says the session isn't
-// there.
+// (a user message with isCompactSummary), then has the messages from
+// before it that the compaction kept word for word. Meta messages and
+// subagents' are left out. An error matching fs.ErrNotExist says the
+// session isn't there.
 func (s Store) Messages(id, cwd string) ([]Message, error) {
 	t, err := s.open(id, cwd)
 	if err != nil {

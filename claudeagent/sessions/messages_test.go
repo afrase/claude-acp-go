@@ -76,6 +76,42 @@ func TestMessagesAfterCompaction(t *testing.T) {
 	}
 }
 
+// The messages a compaction kept word for word come after its summary, as
+// claude resumes them; the boundary names them, once each.
+func TestMessagesACompactionKept(t *testing.T) {
+	config, cwd, dir := project(t)
+	c, r := parallelTurn("u2", 2, 1, 0)
+	history := func(kept ...any) []record {
+		return cat([]record{
+			text("user", "u1", "", "plan the bakery"),
+			text("assistant", "a1", "u1", "three loaves"),
+			text("user", "u2", "a1", "count the loaves"),
+		}, c, r, []record{
+			rec("system", "boundary", "", "subtype", "compact_boundary", "logicalParentUuid", "result-0", "compactMetadata", record{
+				"trigger": "auto", "preservedMessages": record{"anchorUuid": "summary", "uuids": kept}}),
+			rec("attachment", "date", "boundary"),
+			rec("user", "summary", "date", "isCompactSummary", true, "message", record{"content": "A bakery was planned."}),
+			text("assistant", "a2", "summary", "three"),
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		kept []any
+		want string
+	}{
+		{"a turn's calls", []any{"call-0", "call-1", "result-1", "result-0"}, "summary call-0 call-1 result-1 result-0 a2"},
+		{"none", nil, "summary a2"},
+		{"one that isn't there, one on the chain", []any{"gone", "u2", "a2"}, "summary u2 a2"},
+	} {
+		id := newUUID()
+		transcript(t, dir, id, history(tc.kept...)...)
+		got, err := Store{ConfigDir: config}.Messages(id, cwd)
+		if err != nil || messageUUIDs(got) != tc.want {
+			t.Errorf("%s: Messages = %s, %v; want %s", tc.name, messageUUIDs(got), err, tc.want)
+		}
+	}
+}
+
 func TestMessagesMissing(t *testing.T) {
 	config, cwd, dir := project(t)
 	empty := newUUID()
