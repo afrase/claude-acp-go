@@ -136,6 +136,24 @@ func TestForkFails(t *testing.T) {
 	}
 }
 
+// A fork of a session whose only prompt was taken back has nothing to
+// copy: the error says so in its data, for a client to start a new session
+// instead, and claude isn't started.
+func TestForkOfNothing(t *testing.T) {
+	p := start(t, nil)
+	cwd, sid := t.TempDir(), nthUUID(1)
+	p.writeHistory(t, cwd, sid, userRec(nthUUID(101), "plant the beans"),
+		rec{"type": "last-prompt", "leafUuid": nil, "explicit": true, "rewound": true, "cutUuid": nthUUID(101)})
+	_, err := p.ForkSession(context.Background(), &acp.ForkSessionRequest{SessionID: acp.SessionID(sid), Cwd: cwd})
+	var e *acp.Error
+	if !errors.As(err, &e) || e.Code != acp.ErrorCodeInvalidParams || string(e.Data) != `{"errorKind":"nothing_to_fork"}` {
+		t.Errorf("%v", err)
+	}
+	if ms, _ := (sessions.Store{ConfigDir: p.agent.cfg.ConfigDir}).List(cwd, 0, 0); len(ms) != 1 {
+		t.Errorf("sessions %+v", ms)
+	}
+}
+
 // A fork whose claude doesn't start leaves no transcript behind to show in
 // session/list.
 func TestAForkThatDoesntStartIsRemoved(t *testing.T) {

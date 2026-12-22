@@ -22,10 +22,15 @@ import (
 	"time"
 )
 
+// ErrNothingToFork is Fork's error for a session whose conversation has no
+// messages: all of it was taken back, say. A new session is the same.
+var ErrNothingToFork = errors.New("sessions: no messages to fork")
+
 // ForkOptions says what Fork keeps and where it writes.
 type ForkOptions struct {
 	// UpTo is the uuid of the last record to keep, itself included; ""
-	// keeps the whole conversation.
+	// keeps the whole conversation as it stands: what claude's rewind cut
+	// last (rewind_conversation) stays behind.
 	UpTo string
 	// Title is the fork's title; "" is the session's own title (else its
 	// first prompt) followed by " (fork)".
@@ -39,7 +44,8 @@ type ForkOptions struct {
 // Fork copies session id's conversation into a new session and returns
 // its id. Every record gets a fresh uuid, its links follow, and each
 // carries forkedFrom with the record it was copied from. The fork ends
-// with a custom-title record.
+// with a custom-title record. A session with no messages left can't be
+// forked (ErrNothingToFork).
 //
 // What stays behind: subagents' records and progress records in the
 // transcript; the session's file history snapshots, so the fork can't
@@ -66,7 +72,18 @@ func (s Store) Fork(id, cwd string, o ForkOptions) (string, error) {
 	if o.Cwd != "" {
 		newCwd = canonical(o.Cwd)
 	}
-	newID, lines, err := forkLines(records, replacements, id, o.UpTo, newCwd)
+	upTo := o.UpTo
+	if upTo == "" {
+		// The rewind's record isn't copied, so what it cut mustn't be.
+		entries, rw := parseTranscript(data)
+		if leaf, rewound := linksOf(entries).leaf(entries, rw); rewound {
+			if leaf == nil {
+				return "", fmt.Errorf("session %s: %w", id, ErrNothingToFork)
+			}
+			upTo = leaf.uuid
+		}
+	}
+	newID, lines, err := forkLines(records, replacements, id, upTo, newCwd)
 	if err != nil {
 		return "", err
 	}
@@ -168,7 +185,7 @@ func forkLines(records []copied, replacements []json.RawMessage, id, upTo, cwd s
 		}
 	}
 	if len(writable) == 0 {
-		return "", nil, fmt.Errorf("sessions: session %s has no messages to fork", id)
+		return "", nil, fmt.Errorf("session %s: %w", id, ErrNothingToFork)
 	}
 	newID, now := newUUID(), stamp()
 	var lines []string

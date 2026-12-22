@@ -256,7 +256,11 @@ isn't in claude's published protocol: it was seen on Claude Code
 names `rewind_replaces_restart_v1`. The transcript keeps what was cut
 as a branch nothing follows, after a `last-prompt` record with
 `rewound`; `session/load` and `claudeagent/sessions` follow that record,
-as claude's own `--resume` does.
+as claude's own `--resume` does. So does a `session/fork` with no message
+named. When nothing is left to fork (the only prompt was taken back), its
+error has `{"errorKind": "nothing_to_fork"}` in `data`: start a new
+session instead. claude writes the record a moment (under 200 ms) after
+it has answered the rewind.
 
 ### Background commands
 

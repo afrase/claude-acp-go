@@ -113,12 +113,19 @@ func (e *entry) readMessage() {
 // the tool calls and results of parallel calls that the walk misses put
 // back. logicalParentUuid (a compaction's link to what it replaced) isn't
 // followed: the compaction's summary stands for what came before, with the
-// messages the compaction kept after it (withKept). When
-// claude rewound the conversation (rw) after its latest message, the walk
-// starts where the rewind left it; once a message follows the rewind, it
-// is on the kept branch and the latest anyway.
+// messages the compaction kept after it (withKept).
 func chain(entries []*entry, rw rewind) []*entry {
 	l := linksOf(entries)
+	leaf, _ := l.leaf(entries, rw)
+	return l.walkBack(leaf)
+}
+
+// leaf is the message the conversation ends at, nil when it has none: the
+// latest of the main conversation. When claude rewound the conversation
+// (rw) after that, it is the record the rewind kept, and rewound is true;
+// once a message follows the rewind, it is on the kept branch and the
+// latest anyway.
+func (l links) leaf(entries []*entry, rw rewind) (leaf *entry, rewound bool) {
 	index, parents := map[string]int{}, map[string]bool{}
 	for i, e := range entries {
 		index[e.uuid] = i
@@ -148,9 +155,9 @@ func chain(entries []*entry, rw rewind) []*entry {
 		leaves = main
 	}
 	if len(leaves) == 0 {
-		return nil
+		return nil, false
 	}
-	leaf := leaves[0] // the one written last
+	leaf = leaves[0] // the one written last
 	for _, e := range leaves[1:] {
 		if index[e.uuid] > index[leaf.uuid] {
 			leaf = e
@@ -159,12 +166,12 @@ func chain(entries []*entry, rw rewind) []*entry {
 	if rw.ok && index[leaf.uuid] < rw.at {
 		switch kept := l.byUUID[rw.leaf]; {
 		case rw.leaf == "": // cut back to before the first message
-			return nil
+			return nil, true
 		case kept != nil: // else a record this file doesn't have: the walk goes as before
-			leaf = kept
+			return kept, true
 		}
 	}
-	return l.walkBack(leaf)
+	return leaf, false
 }
 
 // linear is a subagent's chain: nothing rewinds its transcript, so the walk

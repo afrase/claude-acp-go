@@ -149,6 +149,11 @@ func (a *agent) opening(id string) (unlock func()) {
 	}
 }
 
+// NothingToFork is the errorKind, in its data, of session/fork's error for
+// a session whose conversation has no messages, as when its only prompt
+// was taken back (TakeBackMethod): a client starts a new session instead.
+const NothingToFork = "nothing_to_fork"
+
 func (a *agent) ForkSession(ctx context.Context, req *acp.ForkSessionRequest) (*acp.ForkSessionResponse, error) {
 	su := setup{cwd: req.Cwd, dirs: req.AdditionalDirectories, mcpServers: req.MCPServers,
 		systemPrompt: req.SystemPrompt, meta: req.Meta}
@@ -175,6 +180,11 @@ func (a *agent) ForkSession(ctx context.Context, req *acp.ForkSessionRequest) (*
 		}
 	}
 	fork, err := store.Fork(id, from, sessions.ForkOptions{UpTo: upTo, Cwd: req.Cwd})
+	if errors.Is(err, sessions.ErrNothingToFork) {
+		e := invalidParams("session %s has no messages to fork", id)
+		e.Data = []byte(`{"errorKind":"` + NothingToFork + `"}`)
+		return nil, e
+	}
 	if err != nil {
 		return nil, &acp.Error{Code: acp.ErrorCodeInternalError, Message: fmt.Sprintf("Forking the session: %v", err)}
 	}

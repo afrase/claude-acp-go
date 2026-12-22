@@ -233,6 +233,50 @@ func TestForkUpTo(t *testing.T) {
 	}
 }
 
+// A fork of a session whose last prompt was taken back is of the
+// conversation as claude goes on with it: a copy of what the rewind cut
+// would be the fork's latest, and in its conversation again.
+func TestForkAfterARewind(t *testing.T) {
+	config, cwd, dir := project(t)
+	st := Store{ConfigDir: config}
+	u2 := newUUID()
+	before := []record{text("user", "u1", "", "plan the garden"), text("assistant", "a1", "u1", "three beds")}
+	cut := []record{text("user", u2, "a1", "plant the beans"), text("assistant", "partial", u2, "planting")}
+	for _, c := range []struct {
+		name    string
+		records []record
+		upTo    string
+		want    string // the records the fork's conversation is copied from
+	}{
+		{"nothing after", cat(before, cut, []record{rewound("a1", u2)}), "", "u1 a1"},
+		{"a message after", cat(before, cut, []record{rewound("a1", u2), text("user", "u3", "a1", "and the peas?")}), "", "u1 a1 u3"},
+		{"up to what was cut", cat(before, cut, []record{rewound("a1", u2)}), u2, "u1 a1 " + u2},
+		{"everything", []record{text("user", u2, "", "plant the beans"), rewound(nil, u2)}, "", ""},
+	} {
+		id := newUUID()
+		transcript(t, dir, id, c.records...)
+		newID, err := st.Fork(id, cwd, ForkOptions{UpTo: c.upTo})
+		if c.want == "" {
+			if !errors.Is(err, ErrNothingToFork) {
+				t.Errorf("%s: Fork = %q, %v; want ErrNothingToFork", c.name, newID, err)
+			}
+			continue
+		}
+		testNoErr(t, err)
+		ms, err := st.Messages(newID, cwd)
+		testNoErr(t, err)
+		var from []string
+		for _, m := range ms {
+			var r struct{ ForkedFrom ForkedFrom }
+			testNoErr(t, json.Unmarshal(m.Raw, &r))
+			from = append(from, r.ForkedFrom.MessageUUID)
+		}
+		if got := strings.Join(from, " "); got != c.want {
+			t.Errorf("%s: the fork has %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
 func TestForkTitleAndPlace(t *testing.T) {
 	config, _, dir := project(t)
 	titled, untitled, bare := newUUID(), newUUID(), newUUID()
@@ -307,8 +351,8 @@ func TestForkMissing(t *testing.T) {
 			t.Errorf("Fork(%s) = %v", id, err)
 		}
 	}
-	if _, err := (Store{ConfigDir: config}).Fork(sideOnly, cwd, ForkOptions{}); err == nil {
-		t.Error("Fork of only a subagent's records made a fork")
+	if _, err := (Store{ConfigDir: config}).Fork(sideOnly, cwd, ForkOptions{}); !errors.Is(err, ErrNothingToFork) {
+		t.Errorf("Fork of only a subagent's records = %v", err)
 	}
 }
 
