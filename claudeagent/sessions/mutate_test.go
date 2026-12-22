@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +146,50 @@ func TestFork(t *testing.T) {
 	}
 	if info, err := (Store{ConfigDir: config}).Get(newID, ""); err != nil || info.CustomTitle != "first question (fork)" {
 		t.Errorf("Get(fork) = %+v, %v", info, err)
+	}
+}
+
+// A compaction names the messages it kept word for word by uuid, and the
+// running turn's prompt (compactMetadata, as Claude Code 2.1.354 writes
+// it). In a fork it names the fork's copies, or claude resumes the fork
+// without them; an id of no record stays.
+func TestForkKeepsACompactionsMessages(t *testing.T) {
+	config, cwd, dir := project(t)
+	id := newUUID()
+	transcript(t, dir, id,
+		text("user", "u1", "", "plan the bakery"),
+		text("assistant", "a1", "u1", "three loaves"),
+		text("user", "u2", "a1", "and the rolls?"),
+		rec("system", "boundary", "", "subtype", "compact_boundary", "logicalParentUuid", "u2", "compactMetadata", record{
+			"trigger":           "auto",
+			"preservedSegment":  record{"headUuid": "a1", "anchorUuid": "summary", "tailUuid": "u2"},
+			"preservedMessages": record{"anchorUuid": "summary", "uuids": []any{"a1", "u2"}, "allUuids": []any{"a1", "unwritten", "u2"}},
+			"runningTurnSends":  record{"uuids": []any{"u2"}, "openerUuid": "u2"},
+		}),
+		rec("user", "summary", "boundary", "isCompactSummary", true, "message", record{"content": "A bakery was planned."}),
+		text("assistant", "a2", "summary", "twelve rolls"),
+	)
+	newID, err := Store{ConfigDir: config}.Fork(id, cwd, ForkOptions{})
+	testNoErr(t, err)
+	fresh := map[string]string{}
+	var got any
+	for _, r := range readRecords(t, filepath.Join(dir, newID+".jsonl")) {
+		if from, ok := r["forkedFrom"].(map[string]any); ok {
+			fresh[from["messageUuid"].(string)] = r["uuid"].(string)
+		}
+		if r["type"] == "system" {
+			got = r["compactMetadata"]
+		}
+	}
+	a1, u2, summary := fresh["a1"], fresh["u2"], fresh["summary"]
+	want := map[string]any{
+		"trigger":           "auto",
+		"preservedSegment":  map[string]any{"headUuid": a1, "anchorUuid": summary, "tailUuid": u2},
+		"preservedMessages": map[string]any{"anchorUuid": summary, "uuids": []any{a1, u2}, "allUuids": []any{a1, "unwritten", u2}},
+		"runningTurnSends":  map[string]any{"uuids": []any{u2}, "openerUuid": u2},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the fork's compactMetadata = %v\nwant %v", got, want)
 	}
 }
 

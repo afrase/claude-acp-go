@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -184,6 +185,12 @@ func forkLines(records []copied, replacements []json.RawMessage, id, upTo, cwd s
 			}
 			o.set("logicalParentUuid", to)
 		}
+		// What a compaction says of the conversation names records by uuid:
+		// the messages it kept as they were, which a resume puts back after
+		// its summary only when it finds them.
+		if o.has("compactMetadata") {
+			o.put("compactMetadata", renamed(o.vals["compactMetadata"], fresh))
+		}
 		o.set("sessionId", newID)
 		// The last record's time is now, so a resume takes it as the leaf.
 		if !o.has("timestamp") || i == len(writable)-1 {
@@ -205,6 +212,20 @@ func forkLines(records []copied, replacements []json.RawMessage, id, upTo, cwd s
 		})))
 	}
 	return newID, lines, nil
+}
+
+// jsonString matches a string in JSON.
+var jsonString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// renamed is raw with each string that is the uuid of a record in fresh
+// replaced by the fork's; the rest stays as it was written.
+func renamed(raw json.RawMessage, fresh map[string]string) json.RawMessage {
+	return jsonString.ReplaceAllFunc(raw, func(s []byte) []byte {
+		if u, ok := fresh[string(s[1:len(s)-1])]; ok {
+			return marshal(u)
+		}
+		return s
+	})
 }
 
 // forkParent is the fork's uuid of the nearest record above r that isn't
