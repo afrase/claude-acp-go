@@ -259,7 +259,12 @@ func (r *replayer) toolResult(stream string, b claudeagent.Block, structured jso
 		return
 	}
 	delete(r.calls, k)
-	r.s.tools.show(t, resultReport(t.name, b, structured))
+	rep := resultReport(t.name, b, structured)
+	if !b.IsError && (t.name == "Edit" || t.name == "Write") {
+		// No hook runs in a replay to give the edit's diff (responded).
+		rep.content, rep.locations = patched(structured)
+	}
+	r.s.tools.show(t, rep)
 	r.shellStarted(t, b, structured)
 	r.launched(t, b, structured)
 	r.called(t, b, structured)

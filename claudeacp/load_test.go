@@ -1,7 +1,9 @@
 package claudeacp
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -79,6 +81,60 @@ func TestLoadReplaysHistory(t *testing.T) {
 	<-f.Played()
 	if args := f.Spec().Args; !slices.Contains(args, "--resume="+sid) || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--session-id") }) {
 		t.Errorf("args %q", args)
+	}
+}
+
+// A replayed edit has the diff claude made, as it had live: a Write over a
+// file that was there shows the lines it changed, not a new file, and an
+// Edit says where. A new file stays one, and an edit that failed shows
+// claude's error.
+func TestLoadEdits(t *testing.T) {
+	p := start(t, nil, fake())
+	cwd, sid := t.TempDir(), nthUUID(1)
+	call := func(n, name, input, response string) []rec {
+		return []rec{
+			asstRec("a"+n, "msg_"+n, useBlock("toolu_"+n, name, input)),
+			userRec("r"+n, resultBlocks("toolu_"+n, "done", response == ""), "toolUseResult", json.RawMessage(cmp.Or(response, `"Error: no"`))),
+		}
+	}
+	p.writeHistory(t, cwd, sid, slices.Concat([]rec{userRec("u1", "Write the recipe")},
+		call("1", "Write", `{"file_path":"/w/rye.txt","content":"flour\nsalt"}`,
+			`{"type":"create","filePath":"/w/rye.txt","content":"flour\nsalt","structuredPatch":[],"originalFile":null}`),
+		call("2", "Write", `{"file_path":"/w/rye.txt","content":"flour\nsugar"}`,
+			`{"type":"update","filePath":"/w/rye.txt","content":"flour\nsugar","structuredPatch":[{"oldStart":1,"newStart":1,"lines":[" flour","-salt","+sugar"]}],"originalFile":"flour\nsalt"}`),
+		call("3", "Edit", `{"file_path":"/w/rye.txt","old_string":"sugar","new_string":"yeast"}`,
+			`{"filePath":"/w/rye.txt","structuredPatch":[{"oldStart":4,"newStart":4,"lines":[" water","-sugar","+yeast"]}]}`),
+		call("4", "Edit", `{"file_path":"/w/rye.txt","old_string":"milk","new_string":"water"}`, ""),
+	)...)
+	p.mustLoad(t, sid, cwd)
+	got := map[string]string{} // each call's diff and place as the client has them last
+	for _, n := range p.notes() {
+		var id acp.ToolCallID
+		var content []acp.ToolCallContent
+		var locations []acp.ToolCallLocation
+		switch u := n.Update; {
+		case u.ToolCall != nil:
+			id, content, locations = u.ToolCall.ToolCallID, u.ToolCall.Content, u.ToolCall.Locations
+		case u.ToolCallUpdate != nil:
+			id, content, locations = u.ToolCallUpdate.ToolCallID, u.ToolCallUpdate.Content, u.ToolCallUpdate.Locations
+		}
+		if content != nil {
+			b, _ := json.Marshal([]any{content, locations})
+			got[string(id)] = string(b)
+		}
+	}
+	want := map[string]string{
+		"toolu_1": `[[{"type":"diff","path":"/w/rye.txt","newText":"flour\nsalt"}],[{"path":"/w/rye.txt"}]]`,
+		"toolu_2": `[[{"type":"diff","path":"/w/rye.txt","oldText":"flour\nsalt","newText":"flour\nsugar"}],[{"path":"/w/rye.txt","line":1}]]`,
+		"toolu_3": `[[{"type":"diff","path":"/w/rye.txt","oldText":"water\nsugar","newText":"water\nyeast"}],[{"path":"/w/rye.txt","line":4}]]`,
+	}
+	failed := got["toolu_4"]
+	delete(got, "toolu_4")
+	if !maps.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if !strings.Contains(failed, "done") {
+		t.Errorf("the failed edit shows %s, not its error", failed)
 	}
 }
 
