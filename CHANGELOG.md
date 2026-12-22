@@ -2,6 +2,13 @@
 
 All notable changes to this module. It follows [Semantic Versioning](https://semver.org); until 1.0, a minor version may change the API.
 
+## v0.9.5 (2026-12-22)
+
+- `claudeagent/sessions`, `claudeacp`: a fork of a compacted session keeps the messages the compaction kept word for word. claude's `compact_boundary` record names them by uuid (`compactMetadata`), and `Fork` gave every record a new uuid but left those names as they were, so claude resumed the fork on the summary alone, without the last exchange the summary says follows it; after an automatic compaction that could be the prompt being worked on. The names are now the fork's own. Checked on Claude Code 2.1.354: a fork sends the model what its source does. A fork made before this stays without them.
+- `claudeagent/sessions`, `claudeacp`: `Messages`, and so `session/load`, has those kept messages too, after the compaction's summary, as claude's own resume does. They were left out, so a compacted session loaded without its last exchange. A client that lines a replay up with a copy of its own now finds, after the summary, messages it had from before the compaction, with the ids they had.
+- `claudeagent/sessions`, `claudeacp`: a fork leaves out a prompt that was taken back. claude's rewind leaves the cut messages in the transcript, and `Fork` copied them without the record that says they are cut, so a `session/fork` straight after a `_session/takeBack` gave the model the withdrawn prompt and its partial work again. A fork with no `UpTo` now ends where the rewind left the conversation. When nothing is left, `Fork` returns `ErrNothingToFork`, and `session/fork`'s error (invalid params) has `{"errorKind":"nothing_to_fork"}` in its data (`claudeacp.NothingToFork`): a client starts a new session instead.
+- `claudeacp`: a replayed `Write` over a file that was there shows the lines it changed. `session/load` showed the call's input as the diff, a new file with all its text added; the diff claude made came only from a hook, which a replay doesn't run. It is now read from the transcript, so an `Edit` has its line numbers as well. A subagent's transcript doesn't keep it, so its edits replay as before.
+
 ## v0.9.4 (2026-12-17)
 
 - `claudeacp`: an older answer about the context window no longer sets the size back. The ask sent before each prompt is waited on apart from the session's own, so its answer could land after a newer one's (300k told after claude had said 400k, once `/autocompact` changed it), and the session kept the stale size. Each ask is now numbered as it is made, and an answer older than the last one counted is dropped.
