@@ -1,6 +1,7 @@
 package claudeacp
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -47,6 +48,26 @@ func (w *window) sendLocked(u shownUsage, cost *acp.Cost, meta map[string]any) {
 	w.send(acp.SessionUpdate{SessionUpdate: "usage_update", UsageUpdate: &acp.UsageUpdate{
 		Used: uint64(max(u.used, 0)), Size: uint64(u.size), Cost: cost, Meta: meta, //nolint:gosec // token counts
 	}})
+}
+
+// AccountMeta is the _meta key beside _claude/rateLimit that says whose
+// limit it is, as PlanUsageResponse's Account does.
+const AccountMeta = "_claude/account"
+
+// rateLimit sends the account's rate limit state as claude tells it, with
+// the context's use. Before a message has counted the context it goes
+// alone, in a session_info_update: a usage_update would show the session at
+// zero, and a limit reached at a session's first request is told only then.
+func (s *session) rateLimit(info json.RawMessage) {
+	meta := map[string]any{"_claude/rateLimit": info}
+	if account := accountDigest(s.cs.Init().Account); account != "" {
+		meta[AccountMeta] = account
+	}
+	if s.st.used > 0 {
+		s.usage(nil, meta)
+		return
+	}
+	s.update(acp.SessionUpdate{SessionUpdate: "session_info_update", SessionInfoUpdate: &acp.SessionInfoUpdate{Meta: meta}})
 }
 
 // result is the end of one of claude's turns. A result after a model
