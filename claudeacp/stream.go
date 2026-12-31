@@ -107,11 +107,7 @@ func (s *session) handle(m claudeagent.Message) {
 		s.tools.subagentEnded(m)
 		s.taskNotification(m)
 	case *claudeagent.RateLimit:
-		// Not before a message has counted the context, as
-		// claude-agent-acp: it would show the session at zero.
-		if s.st.used > 0 {
-			s.usage(nil, map[string]any{"_claude/rateLimit": m.Info})
-		}
+		s.rateLimit(m.Info)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 
 	acp "github.com/afrase/acp-go/unstable"
 
+	"github.com/afrase/claude-acp-go/claudeagent"
 	"github.com/afrase/claude-acp-go/claudeagent/claudetest"
 )
 
@@ -62,8 +63,8 @@ func TestSyntheticModel(t *testing.T) {
 }
 
 // A rate limit's news before any message has counted the context sends
-// no usage, which would show the session at zero; after, it goes with
-// the context's use.
+// no usage, which would show the session at zero (TestEarlyRateLimit);
+// after, it goes with the context's use.
 func TestRateLimitUsage(t *testing.T) {
 	limit := sendf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning"}}`)
 	f := fake(user("id2"), limit, echo("id2"),
@@ -85,6 +86,30 @@ func TestRateLimitUsage(t *testing.T) {
 	if want := []string{"used", "limit", "used"}; !slices.Equal(got, want) {
 		t.Errorf("%s", strings.Join(got, ", "))
 	}
+}
+
+// A rate limit told before any message has counted the context, as one
+// reached at a session's first request is, goes to the client at once
+// without a usage; each says whose limits it is.
+func TestEarlyRateLimit(t *testing.T) {
+	const info = `{"status":"rejected","rateLimitType":"five_hour","resetsAt":1798714234}`
+	f := started(planInit(onAPlan), `null`, user("id2"), sendf(`{"type":"rate_limit_event","rate_limit_info":`+info+`}`), echo("id2"),
+		sendf(`{"type":"assistant","error":"rate_limit","message":{"id":"m1","model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit"}]}}`),
+		sendf(`{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit","user_message_uuids":["id2"]}`), claudetest.Send(idle))
+	p, sid := startOpen(t, nil, f)
+	_ = stopReason(p.prompt(t, sid, "go"))
+	if us := p.of("usage_update"); len(us) != 0 {
+		t.Errorf("%d usages", len(us))
+	}
+	var told []string
+	for _, u := range p.of("session_info_update") {
+		if u.SessionInfoUpdate.Meta["_claude/rateLimit"] != nil {
+			b, _ := json.Marshal(u)
+			told = append(told, string(b))
+		}
+	}
+	account := accountDigest(claudeagent.Account{Email: "baker@example.com", Organization: "The Bakery", SubscriptionType: "Claude Max", APIProvider: "firstParty"})
+	sameLines(t, told, []string{`{"sessionUpdate":"session_info_update","_meta":{"_claude/account":"` + account + `","_claude/rateLimit":{"rateLimitType":"five_hour","resetsAt":1798714234,"status":"rejected"}}}`})
 }
 
 // A prompt's answer says what its turn spent under _meta.quota, as
