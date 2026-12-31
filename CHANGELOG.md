@@ -2,6 +2,13 @@
 
 All notable changes to this module. It follows [Semantic Versioning](https://semver.org); until 1.0, a minor version may change the API.
 
+## v0.10.0 (2026-12-31)
+
+- `claudeacp`: a `_session/planUsage` extension method (`PlanUsageMethod`, `PlanUsageRequest`, `PlanUsageResponse`, `PlanWindow`): how much of its plan's limits the account has used, the numbers behind claude's `/usage`, from its `get_usage` control request. No turn runs, no model is called and nothing is written to the transcript, and it can be asked while a turn runs. Each window comes with claude's own key for it, its use and its reset time; what claude leaves out is left out. When claude's service fails, claude gives its own copy of an older answer (up to an hour old, its age unsaid), which has the status `stale`, so a client doesn't take it for current. The request is sent "detached", so a prompt sent meanwhile isn't held up while claude waits for its service (4 s in a trial, with no detached). A claude without the `get_usage_detached_v1` capability is never asked (`unsupported`). claude marks the request as experimental. Run on Claude Code 2.1.353 and 2.1.358, on a made-up account.
+- `claudeacp`: a rate limit claude tells before a message has counted the session's context goes to the client, in a `session_info_update` with only its `_meta` (`_claude/rateLimit`). It was dropped, as claude-agent-acp drops it, since a `usage_update` would show the session at zero, so a client never heard of a limit reached at a session's first request.
+- `claudeacp`: `_claude/account` (`AccountMeta`) beside each `_claude/rateLimit`: a digest that tells whose limits those are, the same from every session on one login and plan. `_session/planUsage` has it too.
+- `claudeagent`: `Session.PlanUsage`, `PlanUsage`, `PlanWindow` and `ModelScoped`, claude's `get_usage`.
+
 ## v0.9.5 (2026-12-22)
 
 - `claudeagent/sessions`, `claudeacp`: a fork of a compacted session keeps the messages the compaction kept word for word. claude's `compact_boundary` record names them by uuid (`compactMetadata`), and `Fork` gave every record a new uuid but left those names as they were, so claude resumed the fork on the summary alone, without the last exchange the summary says follows it; after an automatic compaction that could be the prompt being worked on. The names are now the fork's own. Checked on Claude Code 2.1.354: a fork sends the model what its source does. A fork made before this stays without them.
