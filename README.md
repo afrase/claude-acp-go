@@ -179,6 +179,7 @@ be called while a turn runs, and none starts one.
 |---|---|---|
 | `_session/generateTitle` | `sessionId`, `text` | `{"title": …}`: a short title for any text, made by claude's fast model. The session's own title is left as it was. |
 | `_session/contextUsage` | `sessionId`, `detail` | How the context window is spent: claude's `get_context_usage` answer, whole. |
+| `_session/planUsage` | `sessionId` | `{"status":"ok","windows":[…]}`: how much of its plan's limits the account has used. |
 | `_session/stopTask` | `sessionId`, `taskId` | `{}`, once claude has taken the stop of the background task `taskId`. |
 | `_session/takeBack` | `sessionId` | `{"outcome":"takenBack","text":…}` once the last prompt, stopped by a cancel, is out of claude's conversation; else `{"outcome":"kept","reason":…}`. |
 
@@ -212,6 +213,39 @@ within milliseconds, also while a command of a turn ran; to answer
 `"full"` it called the API's token-counting endpoint (once a session,
 about thirty calls), which a client on a metered or proxied API may
 want to know.
+
+`_session/planUsage` gives the numbers behind claude's `/usage`, from its
+`get_usage` control request:
+
+```json
+{"status": "ok", "account": "5f0c1a9be27d4c36", "windows": [
+  {"kind": "five_hour", "usedPercent": 47, "resetsAt": 1798714234},
+  {"kind": "seven_day", "usedPercent": 42, "resetsAt": 1798966234},
+  {"kind": "model_scoped", "name": "Rye", "usedPercent": 3, "resetsAt": 1798966234}]}
+```
+
+- No turn runs, no model is called and nothing is written to the
+  transcript. claude asks its service with its own login, and the claudes
+  on one login share an answer for a minute.
+- A prompt sent while claude waits for the service isn't held up. That
+  takes a claude with the `get_usage_detached_v1` capability. One without
+  it is never asked, and the status is `unsupported`.
+- `status` is `ok`, or `stale` when the service failed and the windows are
+  claude's own copy of an older answer: up to an hour old, with nothing
+  that says how old. `signedOut` and `none` (an API key, another provider)
+  have no windows. A service that failed, with no copy to give, is an
+  error.
+- A window's `kind` is claude's key for it. claude may add more.
+  `model_scoped` is a week of the one model in `name`. What claude doesn't
+  say is left out.
+- `account` is a digest that tells one login or plan from another. An
+  email can be guessed from its digest, so treat it as you would the
+  email. It names the login claude had as the session started.
+- What is spent beyond the plan isn't passed on.
+
+claude marks the request as experimental: a later version may answer
+otherwise. It was run on Claude Code 2.1.353 and 2.1.358, on a made-up
+account.
 
 `_session/stopTask` sends claude's `stop_task` control request: no turn
 runs and no tokens are spent. It is for a task with no session of its
@@ -261,6 +295,17 @@ named. When nothing is left to fork (the only prompt was taken back), its
 error has `{"errorKind": "nothing_to_fork"}` in `data`: start a new
 session instead. claude writes the record a moment (under 200 ms) after
 it has answered the rewind.
+
+### Rate limits as claude hears them
+
+claude tells a rate limit's state with the model's responses
+(`rate_limit_event`). It goes to the client whole, in the `_meta` of a
+`usage_update`, under `_claude/rateLimit`, with `_claude/account` (the
+same digest as `_session/planUsage`'s) beside it. Before a message has
+counted the session's context, a `usage_update` would show it at zero, so
+the state goes in a `session_info_update` with nothing else: that is how
+a limit reached at a session's first request comes. claude-agent-acp
+drops those.
 
 ### Background commands
 
